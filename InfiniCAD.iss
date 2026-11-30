@@ -8,7 +8,6 @@ UninstallDisplayName=InfiniCAD (SolidCraft + LibreCAD + OrcaSlicer)
 UninstallDisplayIcon={app}\InfiniCAD.exe
 SetupIconFile=assets\infinicad.ico
 WizardStyle=modern
-WizardResizable=no
 WizardImageFile=assets\wizard_side.bmp
 WizardSmallImageFile=assets\wizard_small.bmp
 WizardImageStretch=yes

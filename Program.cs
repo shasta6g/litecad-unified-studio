@@ -465,6 +465,72 @@ sealed class InfiniCADUnifiedForm : Form
         }
     }
 
+    private async Task<bool> ShowInstallPromptAsync(string? targetEngine)
+    {
+        var html = ResolveAsset("install_prompt.html");
+        if (!File.Exists(html))
+        {
+            var r = MessageBox.Show($"Install official Windows x64 {targetEngine ?? "CAD & Slicer engines"} now?", "InfiniCAD Setup", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            return r == DialogResult.Yes;
+        }
+
+        var tcs = new TaskCompletionSource<bool>();
+        using var dlg = new Form
+        {
+            Text = "InfiniCAD Setup",
+            Width = 540,
+            Height = 400,
+            FormBorderStyle = FormBorderStyle.None,
+            StartPosition = FormStartPosition.CenterParent,
+            BackColor = Color.FromArgb(11, 16, 27),
+            ShowInTaskbar = false
+        };
+        var wv = new WebView2 { Dock = DockStyle.Fill };
+        dlg.Controls.Add(wv);
+        dlg.Load += async (_, _) =>
+        {
+            try
+            {
+                var env = await GetEnvAsync();
+                await wv.EnsureCoreWebView2Async(env);
+                wv.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+                wv.CoreWebView2.WebMessageReceived += (_, ev) =>
+                {
+                    try
+                    {
+                        using var d = JsonDocument.Parse(ev.TryGetWebMessageAsString());
+                        var t = d.RootElement.TryGetProperty("type", out var tp) ? tp.GetString() : "";
+                        if (t == "ready")
+                        {
+                            var init = JsonSerializer.Serialize(new
+                            {
+                                type = "init",
+                                target = targetEngine,
+                                engines = new Dictionary<string, string?>
+                                {
+                                    ["SolidCraft"] = FindEngineExe("SolidCraft"),
+                                    ["LibreCAD"] = FindEngineExe("LibreCAD"),
+                                    ["OrcaSlicer"] = FindEngineExe("OrcaSlicer")
+                                }
+                            });
+                            wv.CoreWebView2.PostWebMessageAsString(init);
+                        }
+                        else if (t == "confirm") { tcs.TrySetResult(true); dlg.Close(); }
+                        else if (t == "cancel") { tcs.TrySetResult(false); dlg.Close(); }
+                    }
+                    catch { }
+                };
+                wv.CoreWebView2.Navigate(new Uri(html).AbsoluteUri);
+            }
+            catch { tcs.TrySetResult(false); dlg.Close(); }
+        };
+        dlg.FormClosed += (_, _) => tcs.TrySetResult(false);
+        HideAllDockedExcept("");
+        dlg.ShowDialog(this);
+        SyncActiveDockedWindow(force: true);
+        return await tcs.Task;
+    }
+
     private void RunEngineInstaller(string? onlyEngine = null)
     {
         var scDest = Path.Combine(_localEnginesDir, "solidcraft");
