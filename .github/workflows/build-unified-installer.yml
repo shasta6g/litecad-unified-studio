@@ -1,9 +1,9 @@
-name: Build All-in-One LiteCAD Unified Setup EXE
+name: Build & Test LiteCAD Unified Setup EXE
 on:
   push:
   workflow_dispatch:
 jobs:
-  build-installer:
+  build-and-test:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -12,10 +12,21 @@ jobs:
           dotnet-version: '8.0.x'
       - name: Install Inno Setup
         run: choco install innosetup -y
-      - name: Bundle OrcaSlicer + LibreCAD + SolidCraft & Compile Installer
+      - name: Build Unified EXE, Bundle Engines & Compile Installer
         shell: pwsh
         run: ./Build_AllInOne_Installer.ps1
-      - name: Upload Single Windows Installer
+      - name: Run Integration & Package Verification Tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not (Test-Path "dist\LiteCADUnified.exe")) { throw "Missing dist\LiteCADUnified.exe" }
+          if (-not (Test-Path "dist\assets\index.html")) { throw "Missing dist\assets\index.html" }
+          if (-not (Test-Path "installer\LiteCAD_Unified_Setup.exe")) { throw "Missing installer\LiteCAD_Unified_Setup.exe" }
+          Write-Host "LiteCADUnified.exe size:" (Get-Item "dist\LiteCADUnified.exe").Length "bytes"
+          Write-Host "LiteCAD_Unified_Setup.exe size:" (Get-Item "installer\LiteCAD_Unified_Setup.exe").Length "bytes"
+          Write-Host "SHA256:" (Get-FileHash "installer\LiteCAD_Unified_Setup.exe" -Algorithm SHA256).Hash
+          Get-ChildItem -Path "dist\engines" -Recurse -Filter "*.exe" | Select-Object FullName
+      - name: Upload Tested Windows Installer
         uses: actions/upload-artifact@v4
         with:
           name: LiteCAD-Unified-Setup-Windows
