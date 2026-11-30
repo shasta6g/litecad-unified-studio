@@ -30,23 +30,52 @@ static class Program
 
 sealed class InfiniCADUnifiedForm : Form
 {
-    // Crash-Free Safe Borderless Dock-Sync (NO SetParent GPU deadlocks, NO WebView2 WebGPU crash!)
-    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hWnd, int nIndex);
-    [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+    // True In-App Owned Borderless Containment (zero taskbar clutter, locked Z-order, zero SetParent GPU deadlocks)
+    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+    [DllImport("user32.dll")] static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
+    [DllImport("user32.dll")] static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
     [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hWnd);
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT { public int Left, Top, Right, Bottom; }
+
     private const int GWL_STYLE = -16;
-    private const int WS_CAPTION = 0x00C00000;
-    private const int WS_THICKFRAME = 0x00040000;
+    private const int GWL_EXSTYLE = -20;
+    private const int GWLP_HWNDPARENT = -8;
+    private const long WS_CAPTION = 0x00C00000L;
+    private const long WS_THICKFRAME = 0x00040000L;
+    private const long WS_MINIMIZEBOX = 0x00020000L;
+    private const long WS_MAXIMIZEBOX = 0x00010000L;
+    private const long WS_SYSMENU = 0x00080000L;
+    private const long WS_EX_APPWINDOW = 0x00040000L;
+    private const long WS_EX_TOOLWINDOW = 0x00000080L;
     private const uint SWP_NOACTIVATE = 0x0010;
     private const uint SWP_FRAMECHANGED = 0x0020;
+    private const uint SWP_NOZORDER = 0x0004;
     private const int SW_HIDE = 0;
     private const int SW_SHOWNOACTIVATE = 4;
 
     private const int SidebarExpandedWidth = 316;
     private const int SidebarCollapsedWidth = 42;
+
+    private sealed class DockSlot
+    {
+        public required TabPage Tab { get; init; }
+        public required Panel Host { get; init; }
+        public required Label StatusLabel { get; init; }
+        public required Button LaunchButton { get; init; }
+        public Process? Proc { get; set; }
+        public IntPtr Hwnd { get; set; } = IntPtr.Zero;
+        public Rectangle LastBounds { get; set; } = Rectangle.Empty;
+        public bool IsLaunching { get; set; }
+    }
 
     private readonly TabControl _tabs = new()
     {
@@ -65,11 +94,11 @@ sealed class InfiniCADUnifiedForm : Form
     private readonly WebView2 _sidebarWeb = new() { Dock = DockStyle.Fill };
     private readonly WebView2 _bridgeWeb = new() { Dock = DockStyle.Fill };
 
-    private readonly Dictionary<string, (TabPage Tab, Panel Host, Process? Proc, IntPtr Hwnd)> _docked = new();
+    private readonly Dictionary<string, DockSlot> _docked = new();
     private readonly string _workspaceDir;
     private readonly string _localEnginesDir;
     private CoreWebView2Environment? _wvEnv;
-    private readonly System.Windows.Forms.Timer _syncTimer = new() { Interval = 180 };
+    private readonly System.Windows.Forms.Timer _syncTimer = new() { Interval = 35 };
     private bool _sidebarCollapsed = false;
     private string? _lastModelSummaryJson;
 
@@ -85,10 +114,17 @@ sealed class InfiniCADUnifiedForm : Form
         Directory.CreateDirectory(_workspaceDir);
         Directory.CreateDirectory(_localEnginesDir);
 
+        try
+        {
+            var icoPath = ResolveAsset("infinicad.ico");
+            if (File.Exists(icoPath)) Icon = new Icon(icoPath);
+        }
+        catch { }
+
         _tabs.DrawItem += OnDrawTabItem;
 
         // EXACT TAB ORDER: 1. SolidCraft -> 2. LibreCAD -> 3. OrcaSlicer -> 4. Bridge & Converters
-        // ALL THREE run the FULL NATIVE Windows x64 Desktop executables (NEVER WebView2 WebGPU!)
+        // ALL THREE run the FULL NATIVE Windows x64 Desktop executables owned & contained inside InfiniCAD!
         foreach (var eng in new[] { "SolidCraft", "LibreCAD", "OrcaSlicer" })
         {
             var tp = new TabPage(eng) { BackColor = Color.FromArgb(11, 16, 27) };
@@ -99,30 +135,44 @@ sealed class InfiniCADUnifiedForm : Form
                 "LibreCAD" => Color.FromArgb(16, 185, 129),
                 _ => Color.FromArgb(20, 184, 166)
             };
+            var lbl = new Label
+            {
+                Text = $"Embedding native {eng} inside InfiniCAD...",
+                ForeColor = Color.FromArgb(148, 163, 184),
+                BackColor = Color.Transparent,
+                Font = new Font("Segoe UI", 10f, FontStyle.Regular),
+                AutoSize = false,
+                TextAlign = ContentAlignment.MiddleCenter,
+                Width = 420,
+                Height = 28
+            };
             var btn = new Button
             {
-                Text = $"Launch Full Native {eng} (x64)",
+                Text = $"Launch Native {eng} inside InfiniCAD",
                 ForeColor = Color.White,
                 BackColor = Color.FromArgb(24, 34, 52),
                 FlatStyle = FlatStyle.Flat,
                 Font = new Font("Segoe UI", 10.5f, FontStyle.Bold),
                 Width = 340,
-                Height = 48,
+                Height = 46,
                 Cursor = Cursors.Hand
             };
             btn.FlatAppearance.BorderColor = accent;
             btn.FlatAppearance.BorderSize = 1;
             btn.Click += async (_, _) => await EnsureDockedEngineAsync(eng, null);
+            host.Controls.Add(lbl);
             host.Controls.Add(btn);
             host.Resize += (_, _) =>
             {
                 btn.Left = Math.Max(12, (host.Width - btn.Width) / 2);
                 btn.Top = Math.Max(12, (host.Height - btn.Height) / 2);
-                SyncActiveDockedWindow();
+                lbl.Left = Math.Max(12, (host.Width - lbl.Width) / 2);
+                lbl.Top = btn.Top - 36;
+                SyncActiveDockedWindow(force: true);
             };
             tp.Controls.Add(host);
             _tabs.TabPages.Add(tp);
-            _docked[eng] = (tp, host, null, IntPtr.Zero);
+            _docked[eng] = new DockSlot { Tab = tp, Host = host, StatusLabel = lbl, LaunchButton = btn };
         }
 
         var tBridge = new TabPage("Bridge & Converters") { BackColor = Color.FromArgb(11, 16, 27) };
@@ -136,29 +186,31 @@ sealed class InfiniCADUnifiedForm : Form
             var cur = _tabs.SelectedTab?.Text ?? "";
             HideAllDockedExcept(cur);
             SendTabChangedToSidebar(cur);
-            if (_docked.ContainsKey(cur))
+            if (_docked.TryGetValue(cur, out var slot))
             {
-                if (_docked[cur].Proc != null && !_docked[cur].Proc!.HasExited) SyncActiveDockedWindow();
-                else if (FindEngineExe(cur) != null) await EnsureDockedEngineAsync(cur, null);
+                if (slot.Proc != null && !slot.Proc.HasExited && slot.Hwnd != IntPtr.Zero && IsWindow(slot.Hwnd))
+                    SyncActiveDockedWindow(force: true);
+                else if (FindEngineExe(cur) != null)
+                    await EnsureDockedEngineAsync(cur, null);
             }
         };
 
-        // Add _tabs first, then _sidebarPanel so WinForms docks _sidebarPanel on the right and _tabs fills remaining space
         Controls.Add(_tabs);
         Controls.Add(_sidebarPanel);
 
         Load += OnFormLoad;
-        Move += (_, _) => SyncActiveDockedWindow();
-        Resize += (_, _) => { if (WindowState == FormWindowState.Minimized) HideAllDockedExcept(""); else SyncActiveDockedWindow(); };
-        Activated += (_, _) => SyncActiveDockedWindow();
-        _syncTimer.Tick += (_, _) => SyncActiveDockedWindow();
+        Move += (_, _) => SyncActiveDockedWindow(force: false);
+        LocationChanged += (_, _) => SyncActiveDockedWindow(force: false);
+        SizeChanged += (_, _) => { if (WindowState == FormWindowState.Minimized) HideAllDockedExcept(""); else SyncActiveDockedWindow(force: true); };
+        Activated += (_, _) => SyncActiveDockedWindow(force: true);
+        _syncTimer.Tick += (_, _) => SyncActiveDockedWindow(force: false);
         _syncTimer.Start();
 
         FormClosing += (_, _) =>
         {
             _syncTimer.Stop();
-            foreach (var kv in _docked.Values)
-                try { if (kv.Proc != null && !kv.Proc.HasExited) kv.Proc.Kill(true); } catch { }
+            foreach (var slot in _docked.Values)
+                try { if (slot.Proc != null && !slot.Proc.HasExited) slot.Proc.Kill(true); } catch { }
         };
     }
 
@@ -243,7 +295,7 @@ sealed class InfiniCADUnifiedForm : Form
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var appDir = AppContext.BaseDirectory;
 
-        // 1. Check %LocalAppData%\InfiniCAD\engines\<engine> recursively (auto-installed portable x64 builds)
+        // 1. Prefer bundled {app}\engines\<engine>, then %LocalAppData%\InfiniCAD\engines\<engine>
         var pattern = engine switch { "SolidCraft" => "solidcraft.exe", "LibreCAD" => "LibreCAD.exe", "OrcaSlicer" => "orca-slicer.exe", _ => "*.exe" };
         foreach (var rootDir in new[] { Path.Combine(appDir, "engines", engine.ToLowerInvariant()), Path.Combine(_localEnginesDir, engine.ToLowerInvariant()) })
         {
@@ -253,7 +305,7 @@ sealed class InfiniCADUnifiedForm : Form
             if (hit != null) return hit;
         }
 
-        // 2. Check standard Windows Program Files / LocalAppData install paths
+        // 2. Fallback to standard Windows Program Files / LocalAppData install paths
         string[] paths = engine switch
         {
             "SolidCraft" => new[] { Path.Combine(pf, "SolidCraft", "solidcraft.exe"), Path.Combine(local, "Programs", "SolidCraft", "solidcraft.exe"), Path.Combine(local, "SolidCraft", "solidcraft.exe") },
@@ -265,6 +317,57 @@ sealed class InfiniCADUnifiedForm : Form
         return null;
     }
 
+    private IntPtr FindMainWindowForProcess(Process proc, string exeNameNoExt)
+    {
+        var candidatePids = new HashSet<uint> { (uint)proc.Id };
+        try
+        {
+            foreach (var p in Process.GetProcessesByName(exeNameNoExt))
+                candidatePids.Add((uint)p.Id);
+        }
+        catch { }
+
+        IntPtr best = IntPtr.Zero;
+        long bestArea = 0;
+
+        EnumWindows((hWnd, _) =>
+        {
+            if (hWnd == this.Handle || !IsWindowVisible(hWnd)) return true;
+            GetWindowThreadProcessId(hWnd, out uint pid);
+            if (!candidatePids.Contains(pid)) return true;
+            if (!GetWindowRect(hWnd, out var rc)) return true;
+            long w = rc.Right - rc.Left;
+            long h = rc.Bottom - rc.Top;
+            // Skip tiny helper/splash windows (< 320x220)
+            if (w >= 320 && h >= 220 && w * h > bestArea)
+            {
+                bestArea = w * h;
+                best = hWnd;
+            }
+            return true;
+        }, IntPtr.Zero);
+
+        return best;
+    }
+
+    private void AttachWindowInsideInfiniCAD(IntPtr hwnd)
+    {
+        // Strip titlebar, borders, and system buttons; remove from Windows Taskbar; lock ownership to InfiniCAD
+        long style = GetWindowLongPtr(hwnd, GWL_STYLE).ToInt64();
+        style &= ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU);
+        SetWindowLongPtr(hwnd, GWL_STYLE, new IntPtr(style));
+
+        long exStyle = GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
+        exStyle = (exStyle & ~WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW;
+        SetWindowLongPtr(hwnd, GWL_EXSTYLE, new IntPtr(exStyle));
+
+        // Setting GWLP_HWNDPARENT to InfiniCAD's Handle makes InfiniCAD the owner:
+        // - Locked to InfiniCAD's Z-order (never floats over unrelated apps)
+        // - Automatically hides/minimizes with InfiniCAD
+        // - Zero cross-process SetParent GPU deadlocks
+        SetWindowLongPtr(hwnd, GWLP_HWNDPARENT, this.Handle);
+    }
+
     private void HideAllDockedExcept(string active)
     {
         foreach (var kv in _docked)
@@ -272,60 +375,92 @@ sealed class InfiniCADUnifiedForm : Form
                 ShowWindow(kv.Value.Hwnd, SW_HIDE);
     }
 
-    private void SyncActiveDockedWindow()
+    private void SyncActiveDockedWindow(bool force)
     {
-        if (WindowState == FormWindowState.Minimized) return;
+        if (WindowState == FormWindowState.Minimized || !Visible) return;
         var cur = _tabs.SelectedTab?.Text ?? "";
-        if (!_docked.TryGetValue(cur, out var slot) || slot.Hwnd == IntPtr.Zero || !IsWindow(slot.Hwnd)) return;
-        var pt = slot.Host.PointToScreen(Point.Empty);
+        if (!_docked.TryGetValue(cur, out var slot)) return;
+
+        // If the previous handle closed (e.g. splash screen replaced by main window), re-discover seamlessly
+        if ((slot.Hwnd == IntPtr.Zero || !IsWindow(slot.Hwnd)) && slot.Proc != null && !slot.Proc.HasExited)
+        {
+            var exe = FindEngineExe(cur);
+            if (exe != null)
+            {
+                var found = FindMainWindowForProcess(slot.Proc, Path.GetFileNameWithoutExtension(exe));
+                if (found != IntPtr.Zero)
+                {
+                    AttachWindowInsideInfiniCAD(found);
+                    slot.Hwnd = found;
+                    slot.LastBounds = Rectangle.Empty;
+                    force = true;
+                }
+            }
+        }
+
+        if (slot.Hwnd == IntPtr.Zero || !IsWindow(slot.Hwnd)) return;
         if (slot.Host.Width < 50 || slot.Host.Height < 50) return;
+
+        var pt = slot.Host.PointToScreen(Point.Empty);
+        var bounds = new Rectangle(pt.X, pt.Y, slot.Host.Width, slot.Host.Height);
+        if (!force && bounds == slot.LastBounds && IsWindowVisible(slot.Hwnd)) return;
+
+        slot.LastBounds = bounds;
         ShowWindow(slot.Hwnd, SW_SHOWNOACTIVATE);
-        SetWindowPos(slot.Hwnd, IntPtr.Zero, pt.X, pt.Y, slot.Host.Width, slot.Host.Height, SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        SetWindowPos(slot.Hwnd, IntPtr.Zero, bounds.X, bounds.Y, bounds.Width, bounds.Height, SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_NOZORDER);
     }
 
     private async Task EnsureDockedEngineAsync(string engine, string? fileArg)
     {
-        if (!_docked.TryGetValue(engine, out var slot)) return;
+        if (!_docked.TryGetValue(engine, out var slot) || slot.IsLaunching) return;
         var exe = FindEngineExe(engine);
         if (exe == null)
         {
-            var r = MessageBox.Show($"Full native Windows x64 {engine} is not installed yet.\n\nDownload & install the official x64 {engine} automatically now?", $"InfiniCAD — Install {engine}", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            var r = MessageBox.Show($"Full native Windows x64 {engine} was not found.\n\nDownload & install official x64 {engine} automatically now?", $"InfiniCAD — Install {engine}", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
             if (r == DialogResult.Yes) RunEngineInstaller(engine);
             return;
         }
+        slot.IsLaunching = true;
+        slot.StatusLabel.Text = $"Starting native {engine} inside InfiniCAD...";
         try
         {
             if (slot.Proc != null && !slot.Proc.HasExited && !string.IsNullOrEmpty(fileArg))
             {
                 Process.Start(new ProcessStartInfo(exe, $"\"{fileArg}\"") { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe) });
                 _tabs.SelectedTab = slot.Tab;
-                SyncActiveDockedWindow();
+                SyncActiveDockedWindow(force: true);
                 return;
             }
             var proc = Process.Start(new ProcessStartInfo(exe, string.IsNullOrEmpty(fileArg) ? "" : $"\"{fileArg}\"") { WorkingDirectory = Path.GetDirectoryName(exe) });
             if (proc == null) return;
+            slot.Proc = proc;
             _tabs.SelectedTab = slot.Tab;
 
+            var exeNoExt = Path.GetFileNameWithoutExtension(exe);
             IntPtr hwnd = IntPtr.Zero;
-            for (int i = 0; i < 100 && hwnd == IntPtr.Zero; i++)
+            for (int i = 0; i < 150 && hwnd == IntPtr.Zero; i++)
             {
                 await Task.Delay(120);
                 if (proc.HasExited) break;
-                proc.Refresh();
-                hwnd = proc.MainWindowHandle;
+                hwnd = FindMainWindowForProcess(proc, exeNoExt);
             }
             if (hwnd != IntPtr.Zero)
             {
-                int style = GetWindowLong(hwnd, GWL_STYLE);
-                SetWindowLong(hwnd, GWL_STYLE, style & ~WS_CAPTION & ~WS_THICKFRAME);
-                _docked[engine] = (slot.Tab, slot.Host, proc, hwnd);
+                AttachWindowInsideInfiniCAD(hwnd);
+                slot.Hwnd = hwnd;
+                slot.LastBounds = Rectangle.Empty;
                 HideAllDockedExcept(engine);
-                SyncActiveDockedWindow();
+                SyncActiveDockedWindow(force: true);
             }
         }
         catch (Exception ex)
         {
             MessageBox.Show($"Could not launch {engine}: {ex.Message}", "InfiniCAD", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            slot.IsLaunching = false;
+            slot.StatusLabel.Text = $"Native {engine} ready inside InfiniCAD";
         }
     }
 
@@ -335,7 +470,6 @@ sealed class InfiniCADUnifiedForm : Form
         var sb = new StringBuilder("$ErrorActionPreference='Continue'; Write-Host 'Installing Full Native Windows x64 Engines...' -ForegroundColor Cyan; ");
         if (onlyEngine == null || onlyEngine == "SolidCraft")
         {
-            // Downloads the exact official Windows x64 SolidCraft desktop portable build (never ARM64, never WebView2 WASM!)
             sb.Append($"Write-Host '[SolidCraft] Fetching official Windows x64 desktop build...' -ForegroundColor Yellow; ");
             sb.Append("$rel = Invoke-RestMethod 'https://api.github.com/repos/tangency-labs/solidcraft/releases/latest' -Headers @{'User-Agent'='InfiniCAD'}; ");
             sb.Append("$a = $rel.assets | Where-Object { $_.name -match '^solidcraft-.*windows-x64-portable\\.zip$' -or $_.name -eq 'solidcraft-windows-x64-portable.zip' } | Select-Object -First 1; ");
@@ -379,7 +513,7 @@ sealed class InfiniCADUnifiedForm : Form
         _sidebarCollapsed = collapsed;
         _sidebarPanel.Width = collapsed ? SidebarCollapsedWidth : SidebarExpandedWidth;
         SendTabChangedToSidebar(_tabs.SelectedTab?.Text ?? "SolidCraft");
-        SyncActiveDockedWindow();
+        SyncActiveDockedWindow(force: true);
     }
 
     private void SwitchToTab(string tabName)
@@ -483,7 +617,6 @@ sealed class InfiniCADUnifiedForm : Form
             }
             else if (msgType == "bridgeAction")
             {
-                // Forward actions like projectToLC, saveProjSvg, sendToOR, saveStl, setScale directly to _bridgeWeb
                 _bridgeWeb.CoreWebView2?.PostWebMessageAsString(raw);
             }
         }

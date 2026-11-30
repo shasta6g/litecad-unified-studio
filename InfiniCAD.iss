@@ -6,6 +6,7 @@ DefaultDirName={autopf}\InfiniCAD
 DefaultGroupName=InfiniCAD
 UninstallDisplayName=InfiniCAD (SolidCraft + LibreCAD + OrcaSlicer)
 UninstallDisplayIcon={app}\InfiniCAD.exe
+SetupIconFile=assets\infinicad.ico
 Uninstallable=yes
 OutputDir=installer
 OutputBaseFilename=InfiniCAD_Setup
@@ -20,9 +21,9 @@ Source: "dist\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createal
 Source: "Uninstall_InfiniCAD.ps1"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\InfiniCAD"; Filename: "{app}\InfiniCAD.exe"
+Name: "{group}\InfiniCAD"; Filename: "{app}\InfiniCAD.exe"; IconFilename: "{app}\assets\infinicad.ico"
 Name: "{group}\Uninstall InfiniCAD"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\InfiniCAD"; Filename: "{app}\InfiniCAD.exe"
+Name: "{autodesktop}\InfiniCAD"; Filename: "{app}\InfiniCAD.exe"; IconFilename: "{app}\assets\infinicad.ico"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\InfiniCAD"
