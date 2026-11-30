@@ -102,6 +102,8 @@ sealed class InfiniCADUnifiedForm : Form
     private readonly System.Windows.Forms.Timer _syncTimer = new() { Interval = 35 };
     private bool _sidebarCollapsed = false;
     private string? _lastModelSummaryJson;
+    private string _scRenderer = "cpu"; // "cpu" (crash-free default), "vulkan", or "dx12"
+    private readonly string _settingsFile;
 
     public InfiniCADUnifiedForm()
     {
@@ -114,6 +116,8 @@ sealed class InfiniCADUnifiedForm : Form
         _localEnginesDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "InfiniCAD", "engines");
         Directory.CreateDirectory(_workspaceDir);
         Directory.CreateDirectory(_localEnginesDir);
+        _settingsFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "InfiniCAD", "settings.json");
+        LoadSettings();
 
         try
         {
@@ -290,6 +294,62 @@ sealed class InfiniCADUnifiedForm : Form
         }
     }
 
+    private void LoadSettings()
+    {
+        try
+        {
+            if (!File.Exists(_settingsFile)) return;
+            using var d = JsonDocument.Parse(File.ReadAllText(_settingsFile));
+            if (d.RootElement.TryGetProperty("scRenderer", out var r))
+            {
+                var v = r.GetString();
+                if (v is "cpu" or "vulkan" or "dx12") _scRenderer = v;
+            }
+        }
+        catch { }
+    }
+
+    private void SaveSettings()
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_settingsFile)!);
+            File.WriteAllText(_settingsFile, JsonSerializer.Serialize(new { scRenderer = _scRenderer }));
+        }
+        catch { }
+    }
+
+    private ProcessStartInfo BuildEngineStartInfo(string engine, string exe, string? fileArg)
+    {
+        var psi = new ProcessStartInfo(exe, string.IsNullOrEmpty(fileArg) ? "" : $"\"{fileArg}\"")
+        {
+            WorkingDirectory = Path.GetDirectoryName(exe) ?? "",
+            UseShellExecute = false
+        };
+        if (engine == "SolidCraft")
+        {
+            // Stable eframe window runner prevents swapchain/custom-titlebar crashes when docked
+            psi.Environment["SOLIDCRAFT_WINDOW_RUNNER"] = "eframe";
+            if (_scRenderer == "cpu")
+            {
+                // Official crash-free CPU software renderer (avoids Windows D3D12/Vulkan TDR GPU driver crashes)
+                psi.Environment["SOLIDCRAFT_RENDERER"] = "cpu";
+                psi.Environment.Remove("WGPU_BACKEND");
+            }
+            else if (_scRenderer == "vulkan")
+            {
+                psi.Environment.Remove("SOLIDCRAFT_RENDERER");
+                psi.Environment["WGPU_BACKEND"] = "vulkan";
+            }
+            else if (_scRenderer == "dx12")
+            {
+                psi.Environment.Remove("SOLIDCRAFT_RENDERER");
+                psi.Environment["WGPU_BACKEND"] = "dx12";
+            }
+        }
+        return psi;
+    }
+
     private string? FindEngineExe(string engine)
     {
         var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
@@ -432,7 +492,7 @@ sealed class InfiniCADUnifiedForm : Form
                 SyncActiveDockedWindow(force: true);
                 return;
             }
-            var proc = Process.Start(new ProcessStartInfo(exe, string.IsNullOrEmpty(fileArg) ? "" : $"\"{fileArg}\"") { WorkingDirectory = Path.GetDirectoryName(exe) });
+            var proc = Process.Start(BuildEngineStartInfo(engine, exe, fileArg));
             if (proc == null) return;
             slot.Proc = proc;
             _tabs.SelectedTab = slot.Tab;
@@ -554,6 +614,7 @@ sealed class InfiniCADUnifiedForm : Form
     {
         type = "engineStatus",
         workspace = _workspaceDir,
+        scRenderer = _scRenderer,
         engines = new Dictionary<string, string?>
         {
             ["SolidCraft"] = FindEngineExe("SolidCraft"),
@@ -628,6 +689,24 @@ sealed class InfiniCADUnifiedForm : Form
                 var only = root.TryGetProperty("engine", out var en) ? en.GetString() : null;
                 var target = string.IsNullOrEmpty(only) ? null : only;
                 if (await ShowInstallPromptAsync(target)) RunEngineInstaller(target);
+            }
+            else if (msgType == "setScRenderer")
+            {
+                var mode = root.TryGetProperty("mode", out var m) ? m.GetString() : "cpu";
+                if (mode is "cpu" or "vulkan" or "dx12")
+                {
+                    _scRenderer = mode;
+                    SaveSettings();
+                    if (_docked.TryGetValue("SolidCraft", out var scSlot))
+                    {
+                        try { if (scSlot.Proc != null && !scSlot.Proc.HasExited) scSlot.Proc.Kill(true); } catch { }
+                        scSlot.Proc = null;
+                        scSlot.Hwnd = IntPtr.Zero;
+                        scSlot.LastBounds = Rectangle.Empty;
+                    }
+                    SendStatusToAll();
+                    await EnsureDockedEngineAsync("SolidCraft", null);
+                }
             }
             else if (msgType == "launchEngine")
             {

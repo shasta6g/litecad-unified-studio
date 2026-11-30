@@ -162,6 +162,14 @@
       </div>
       <button class="glass-btn accent-teal" onclick="act('sendToOR')"><span>Send 3D → Open in OrcaSlicer</span><span>.STL ↗</span></button>
       <button class="glass-btn accent-indigo" onclick="switchTab('Bridge & Converters')"><span>Open 3D B-Rep Inspector</span><span>↗</span></button>
+            <div style="border-top:1px solid rgba(255,255,255,0.1); padding-top:7px; margin-top:2px;">
+        <div class="section-label" style="margin-bottom:4px;">Graphics Mode (Crash Fix)</div>
+        <select id="scRenderer" class="glass-select" onchange="setScRenderer(this.value)">
+          <option value="cpu">Safe CPU (No GPU Crash)</option>
+          <option value="vulkan">Vulkan GPU</option>
+          <option value="dx12">Direct3D 12 GPU</option>
+        </select>
+      </div>
       <button class="glass-btn" onclick="launch('SolidCraft')"><span>Relaunch / Re-dock SolidCraft</span><span>↻</span></button>
     </div>
 
@@ -234,6 +242,7 @@
   window.launch = engine => post({ type: 'launchEngine', engine });
   window.switchTab = tab => post({ type: 'switchTab', tab });
   window.openImageTracer = () => post({ type: 'openImageTracer' });
+  window.setScRenderer = mode => post({ type: 'setScRenderer', mode });
 
   document.getElementById('btnCollapse').onclick = () => post({ type: 'toggleSidebar', collapsed: true });
   document.getElementById('btnExpand').onclick = () => post({ type: 'toggleSidebar', collapsed: false });
@@ -285,6 +294,7 @@
           upd('bSC', 'SolidCraft', !!d.engines.SolidCraft);
           upd('bLC', 'LibreCAD', !!d.engines.LibreCAD);
           upd('bOR', 'OrcaSlicer', !!d.engines.OrcaSlicer);
+          if (d.scRenderer) document.getElementById('scRenderer').value = d.scRenderer;
         } else if (d.type === 'modelSummary') {
           document.getElementById('modelNone').classList.add('hidden');
           document.getElementById('modelInfo').classList.remove('hidden');
