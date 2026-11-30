@@ -59,12 +59,12 @@
         <span class="font-bold text-sm tracking-tight text-white hidden sm:inline">Infini<span class="text-sky-400">CAD</span> <span class="text-[10px] font-mono text-amber-400 ml-1">v0.1-beta</span></span>
       </div>
 
-      <!-- 4 CONNECTED WORKSPACES (3D PART FIRST!) -->
+      <!-- 4 CONNECTED WORKSPACES: SolidCraft -> LiteCAD -> Slicer -> Assembly -->
       <div class="flex items-center bg-[#14171c] p-0.5 rounded-md border border-slate-700 shrink-0">
-        <button id="mBtn3d" class="px-2.5 py-0.5 rounded text-[11px] font-semibold bg-sky-600 text-white shadow cursor-pointer">3D Part</button>
-        <button id="mBtnAsm" class="px-2.5 py-0.5 rounded text-[11px] font-medium text-slate-400 hover:text-white cursor-pointer">Assembly</button>
+        <button id="mBtn3d" class="px-2.5 py-0.5 rounded text-[11px] font-semibold bg-sky-600 text-white shadow cursor-pointer">SolidCraft</button>
+        <button id="mBtn2d" class="px-2.5 py-0.5 rounded text-[11px] font-medium text-slate-400 hover:text-white cursor-pointer">LiteCAD</button>
         <button id="mBtnSl" class="px-2.5 py-0.5 rounded text-[11px] font-medium text-slate-400 hover:text-white cursor-pointer flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-orange-500"></span>Slicer</button>
-        <button id="mBtn2d" class="px-2.5 py-0.5 rounded text-[11px] font-medium text-slate-400 hover:text-white cursor-pointer">2D DXF</button>
+        <button id="mBtnAsm" class="px-2.5 py-0.5 rounded text-[11px] font-medium text-slate-400 hover:text-white cursor-pointer">Assembly</button>
       </div>
 
       <input id="docName" type="text" value="Part1" class="hidden xl:block text-xs font-medium text-slate-200 bg-transparent hover:bg-slate-800 focus:bg-slate-900 border border-transparent focus:border-sky-500 rounded px-1.5 py-0.5 w-28 outline-none truncate" />
@@ -77,9 +77,11 @@
     </div>
 
     <div class="flex items-center gap-1.5 shrink-0">
-      <!-- CROSS-MODE TRANSFER -->
-      <button id="btn3dTo2d" class="text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white px-2.5 py-1 rounded shadow cursor-pointer" title="Project 3D Part or selected face into 2D DXF Studio for formatting &amp; export">3D → 2D DXF</button>
-      <button id="btn2dTo3d" class="hidden text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1 rounded shadow cursor-pointer" title="Import 2D DXF geometry into a new 3D Part Sketch">DXF → 3D Sketch</button>
+      <!-- CROSS-MODE DIRECT TRANSFERS -->
+      <button id="btn3dTo2d" class="text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white px-2.5 py-1 rounded shadow cursor-pointer" title="Project 3D Part or selected face into LiteCAD 2D DXF">3D → LiteCAD</button>
+      <button id="btn3dToSl" class="text-xs font-semibold bg-orange-600 hover:bg-orange-500 text-white px-2.5 py-1 rounded shadow cursor-pointer" title="Send active 3D Part straight to Slicer">3D → Slicer</button>
+      <button id="btn2dTo3d" class="hidden text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1 rounded shadow cursor-pointer" title="Send 2D LiteCAD profile straight into SolidCraft 3D Extrude">LiteCAD → 3D</button>
+      <button id="btnSlTo3d" class="hidden text-xs font-semibold bg-sky-700 hover:bg-sky-600 text-white px-2.5 py-1 rounded shadow cursor-pointer" title="Return to SolidCraft 3D to edit part">← SolidCraft 3D</button>
 
       <div class="relative">
         <button id="btnIO" class="text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white px-2.5 py-1 rounded shadow cursor-pointer">Import / Export ▾</button>
@@ -1808,7 +1810,9 @@
     document.getElementById('tPaper').classList.toggle('hidden', !is2);
     document.getElementById('hud3d').classList.toggle('hidden', is2);
     document.getElementById('btn3dTo2d').classList.toggle('hidden', !is3);
+    document.getElementById('btn3dToSl').classList.toggle('hidden', !is3);
     document.getElementById('btn2dTo3d').classList.toggle('hidden', !is2);
+    document.getElementById('btnSlTo3d').classList.toggle('hidden', !isS);
     document.getElementById('selFaceChip').classList.add('hidden');
     document.getElementById('slScrub').classList.toggle('hidden', !isS || !state.sl.sliced);
     document.getElementById('exScrub').classList.toggle('hidden', !isA || !state.explode);
@@ -2003,10 +2007,12 @@
     if (!state.ents.length) { toast('No 2D DXF geometry to import'); return; }
     const pl = state.planes[0];
     state.sketches.push({ id: uid('sk'), name: `DXF_Sketch${state.sketches.length + 1}`, frame: { name: pl.name, origin: [...pl.origin], u: [...pl.u], v: [...pl.v], n: [...pl.n] }, ents: JSON.parse(JSON.stringify(state.ents)) });
-    setMode('3d'); toast('Imported 2D DXF as a 3D Sketch');
+    setMode('3d'); open3DCmd('create', 'boss'); toast('Imported LiteCAD profile → ready to Extrude!');
   });
   on('cmdSendAsm', 'click', () => { if (!solidGeom) { toast('Build a 3D Part first'); return; } state.asmComps.push({ id: uid('c'), name: `${state.docName}<${state.asmComps.length + 1}>`, key: 'current', mat: state.mat, pos: [0, 0, 0], ex: [0, 0, 0] }); setMode('asm'); toast('Added active 3D Part to Assembly'); });
-  on('cmdSendSl', 'click', () => setMode('sl'));
+  on('cmdSendSl', 'click', () => { setMode('sl'); if (solidGeom) toast('Loaded active 3D Part onto Slicer build plate'); });
+  on('btn3dToSl', 'click', () => { setMode('sl'); if (solidGeom) toast('Loaded active 3D Part onto Slicer build plate'); });
+  on('btnSlTo3d', 'click', () => setMode('3d'));
 
   // 3D Sketch buttons
   on('cmdNewSk', 'click', () => enterSketch3D()); on('sideNewSk', 'click', () => enterSketch3D()); on('selFaceSkBtn', 'click', () => enterSketch3D());
