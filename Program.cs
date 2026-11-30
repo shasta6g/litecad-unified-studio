@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
@@ -28,7 +29,7 @@ static class Program
 
 sealed class InfiniCADUnifiedForm : Form
 {
-    // Crash-Free Safe Borderless Dock-Sync (NO SetParent GPU/WDDM deadlocks!)
+    // Crash-Free Safe Borderless Dock-Sync (NO SetParent GPU deadlocks, NO WebView2 WebGPU crash!)
     [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hWnd, int nIndex);
     [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
@@ -44,37 +45,36 @@ sealed class InfiniCADUnifiedForm : Form
     private const int SW_SHOWNOACTIVATE = 4;
 
     private readonly TabControl _tabs = new() { Dock = DockStyle.Fill };
-    private readonly WebView2 _solidCraftWeb = new() { Dock = DockStyle.Fill };
     private readonly WebView2 _bridgeWeb = new() { Dock = DockStyle.Fill };
     private readonly Dictionary<string, (TabPage Tab, Panel Host, Process? Proc, IntPtr Hwnd)> _docked = new();
     private readonly string _workspaceDir;
+    private readonly string _localEnginesDir;
     private CoreWebView2Environment? _wvEnv;
     private readonly System.Windows.Forms.Timer _syncTimer = new() { Interval = 180 };
 
     public InfiniCADUnifiedForm()
     {
-        Text = "InfiniCAD v0.1-beta — SolidCraft · LibreCAD · OrcaSlicer";
+        Text = "InfiniCAD v0.1-beta — Full Native SolidCraft · LibreCAD · OrcaSlicer";
         Width = 1520;
         Height = 940;
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Color.FromArgb(20, 24, 31);
         _workspaceDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "InfiniCAD", "Workspace");
+        _localEnginesDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "InfiniCAD", "engines");
         Directory.CreateDirectory(_workspaceDir);
+        Directory.CreateDirectory(_localEnginesDir);
 
         // EXACT TAB ORDER: 1. SolidCraft -> 2. LibreCAD -> 3. OrcaSlicer -> 4. Bridge & Converters
-        var tSC = new TabPage("SolidCraft") { BackColor = BackColor };
-        tSC.Controls.Add(_solidCraftWeb);
-        _tabs.TabPages.Add(tSC);
-
-        foreach (var eng in new[] { "LibreCAD", "OrcaSlicer" })
+        // ALL THREE run the FULL NATIVE Windows x64 Desktop executables (NEVER WebView2 WebGPU!)
+        foreach (var eng in new[] { "SolidCraft", "LibreCAD", "OrcaSlicer" })
         {
             var tp = new TabPage(eng) { BackColor = BackColor };
             var host = new Panel { Dock = DockStyle.Fill, BackColor = BackColor };
             var btn = new Button
             {
-                Text = $"Launch {eng} inside this tab (or click Install Engines in Bridge)",
+                Text = $"Launch Full Native {eng} (x64) inside this tab",
                 ForeColor = Color.White, BackColor = Color.FromArgb(2, 132, 199),
-                FlatStyle = FlatStyle.Flat, Width = 420, Height = 42
+                FlatStyle = FlatStyle.Flat, Width = 380, Height = 44
             };
             btn.Click += async (_, _) => await EnsureDockedEngineAsync(eng, null);
             host.Controls.Add(btn);
@@ -94,10 +94,8 @@ sealed class InfiniCADUnifiedForm : Form
             HideAllDockedExcept(cur);
             if (_docked.ContainsKey(cur))
             {
-                if (_docked[cur].Proc == null || _docked[cur].Proc!.HasExited)
-                    await EnsureDockedEngineAsync(cur, null);
-                else
-                    SyncActiveDockedWindow();
+                if (_docked[cur].Proc != null && !_docked[cur].Proc!.HasExited) SyncActiveDockedWindow();
+                else if (FindEngineExe(cur) != null) await EnsureDockedEngineAsync(cur, null);
             }
         };
 
@@ -131,17 +129,13 @@ sealed class InfiniCADUnifiedForm : Form
         try
         {
             var env = await GetEnvAsync();
-            // Tab 1: Real official SolidCraft running natively inside Tab 1 via WebView2!
-            await _solidCraftWeb.EnsureCoreWebView2Async(env);
-            _solidCraftWeb.CoreWebView2.Navigate("https://solidcraft.io/app");
-
-            // Tab 4: InfiniCAD Bridge & Converters (STEP Analyzer, 3D->DXF, Image->DXF/SVG)
             await _bridgeWeb.EnsureCoreWebView2Async(env);
             _bridgeWeb.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
             _bridgeWeb.CoreWebView2.WebMessageReceived += OnBridgeMessage;
             var htmlPath = Path.Combine(AppContext.BaseDirectory, "assets", "index.html");
             if (!File.Exists(htmlPath)) htmlPath = Path.Combine(AppContext.BaseDirectory, "index.html");
             if (File.Exists(htmlPath)) _bridgeWeb.CoreWebView2.Navigate(new Uri(htmlPath).AbsoluteUri);
+            if (FindEngineExe("SolidCraft") != null) await EnsureDockedEngineAsync("SolidCraft", null);
         }
         catch (Exception ex)
         {
@@ -149,16 +143,29 @@ sealed class InfiniCADUnifiedForm : Form
         }
     }
 
-    private static string? FindEngineExe(string engine)
+    private string? FindEngineExe(string engine)
     {
         var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
         var pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var appDir = AppContext.BaseDirectory;
+
+        // 1. Check %LocalAppData%\InfiniCAD\engines\<engine> recursively (auto-installed portable x64 builds)
+        var pattern = engine switch { "SolidCraft" => "solidcraft.exe", "LibreCAD" => "LibreCAD.exe", "OrcaSlicer" => "orca-slicer.exe", _ => "*.exe" };
+        foreach (var rootDir in new[] { Path.Combine(_localEnginesDir, engine.ToLowerInvariant()), Path.Combine(appDir, "engines", engine.ToLowerInvariant()) })
+        {
+            if (!Directory.Exists(rootDir)) continue;
+            var hit = Directory.GetFiles(rootDir, pattern, SearchOption.AllDirectories)
+                .FirstOrDefault(f => !Path.GetFileName(f).Contains("cli", StringComparison.OrdinalIgnoreCase));
+            if (hit != null) return hit;
+        }
+
+        // 2. Check standard Windows Program Files / LocalAppData install paths
         string[] paths = engine switch
         {
-            "LibreCAD" => new[] { Path.Combine(pf86, "LibreCAD", "LibreCAD.exe"), Path.Combine(pf, "LibreCAD", "LibreCAD.exe"), Path.Combine(appDir, "engines", "librecad", "LibreCAD.exe") },
-            "OrcaSlicer" => new[] { Path.Combine(pf, "OrcaSlicer", "orca-slicer.exe"), Path.Combine(local, "Programs", "OrcaSlicer", "orca-slicer.exe"), Path.Combine(pf86, "OrcaSlicer", "orca-slicer.exe"), Path.Combine(appDir, "engines", "orcaslicer", "orca-slicer.exe") },
+            "SolidCraft" => new[] { Path.Combine(pf, "SolidCraft", "solidcraft.exe"), Path.Combine(local, "Programs", "SolidCraft", "solidcraft.exe"), Path.Combine(local, "SolidCraft", "solidcraft.exe") },
+            "LibreCAD"   => new[] { Path.Combine(pf86, "LibreCAD", "LibreCAD.exe"), Path.Combine(pf, "LibreCAD", "LibreCAD.exe") },
+            "OrcaSlicer" => new[] { Path.Combine(pf, "OrcaSlicer", "orca-slicer.exe"), Path.Combine(local, "Programs", "OrcaSlicer", "orca-slicer.exe"), Path.Combine(pf86, "OrcaSlicer", "orca-slicer.exe") },
             _ => Array.Empty<string>()
         };
         foreach (var p in paths) if (File.Exists(p)) return p;
@@ -189,7 +196,7 @@ sealed class InfiniCADUnifiedForm : Form
         var exe = FindEngineExe(engine);
         if (exe == null)
         {
-            var r = MessageBox.Show($"{engine} is not installed yet.\n\nInstall the official Windows x64 {engine} now?", $"InfiniCAD — Install {engine}", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            var r = MessageBox.Show($"Full native Windows x64 {engine} is not installed yet.\n\nDownload & install the official x64 {engine} automatically now?", $"InfiniCAD — Install {engine}", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
             if (r == DialogResult.Yes) RunEngineInstaller(engine);
             return;
         }
@@ -197,7 +204,6 @@ sealed class InfiniCADUnifiedForm : Form
         {
             if (slot.Proc != null && !slot.Proc.HasExited && !string.IsNullOrEmpty(fileArg))
             {
-                // Pass file cleanly to running instance
                 Process.Start(new ProcessStartInfo(exe, $"\"{fileArg}\"") { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe) });
                 _tabs.SelectedTab = slot.Tab;
                 SyncActiveDockedWindow();
@@ -217,7 +223,6 @@ sealed class InfiniCADUnifiedForm : Form
             }
             if (hwnd != IntPtr.Zero)
             {
-                // Strip title bar & thick border ONLY (NO SetParent -> 100% crash-free GPU!)
                 int style = GetWindowLong(hwnd, GWL_STYLE);
                 SetWindowLong(hwnd, GWL_STYLE, style & ~WS_CAPTION & ~WS_THICKFRAME);
                 _docked[engine] = (slot.Tab, slot.Host, proc, hwnd);
@@ -227,18 +232,27 @@ sealed class InfiniCADUnifiedForm : Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"Could not dock {engine}: {ex.Message}", "InfiniCAD", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show($"Could not launch {engine}: {ex.Message}", "InfiniCAD", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
 
-    private static void RunEngineInstaller(string? onlyEngine = null)
+    private void RunEngineInstaller(string? onlyEngine = null)
     {
-        var sb = new StringBuilder("Write-Host 'Installing Official Windows x64 Engines for InfiniCAD...' -ForegroundColor Cyan; ");
-        if (onlyEngine == null || onlyEngine == "OrcaSlicer")
-            sb.Append("winget install --id SoftFever.OrcaSlicer --architecture x64 -e --accept-source-agreements --accept-package-agreements; ");
+        var scDest = Path.Combine(_localEnginesDir, "solidcraft");
+        var sb = new StringBuilder("$ErrorActionPreference='Continue'; Write-Host 'Installing Full Native Windows x64 Engines...' -ForegroundColor Cyan; ");
+        if (onlyEngine == null || onlyEngine == "SolidCraft")
+        {
+            // Downloads the exact official Windows x64 SolidCraft desktop portable build (never ARM64, never WebView2 WASM!)
+            sb.Append($"Write-Host '[SolidCraft] Fetching official Windows x64 desktop build...' -ForegroundColor Yellow; ");
+            sb.Append("$rel = Invoke-RestMethod 'https://api.github.com/repos/tangency-labs/solidcraft/releases/latest' -Headers @{'User-Agent'='InfiniCAD'}; ");
+            sb.Append("$a = $rel.assets | Where-Object { $_.name -match '^solidcraft-.*windows-x64-portable\\.zip$' -or $_.name -eq 'solidcraft-windows-x64-portable.zip' } | Select-Object -First 1; ");
+            sb.Append($"if ($a) {{ $z = Join-Path $env:TEMP $a.name; Invoke-WebRequest $a.browser_download_url -OutFile $z; New-Item -ItemType Directory -Force -Path '{scDest}' | Out-Null; Expand-Archive -Path $z -DestinationPath '{scDest}' -Force; Remove-Item $z -Force; Write-Host 'SolidCraft x64 installed!' -ForegroundColor Green }} else {{ Write-Host 'Could not find SolidCraft x64 portable zip' -ForegroundColor Red }}; ");
+        }
         if (onlyEngine == null || onlyEngine == "LibreCAD")
-            sb.Append("winget install --id LibreCAD.LibreCAD -e --accept-source-agreements --accept-package-agreements; ");
-        sb.Append("Write-Host 'Done! Switch tabs in InfiniCAD to launch.' -ForegroundColor Green");
+            sb.Append("Write-Host '[LibreCAD] Installing official LibreCAD...' -ForegroundColor Yellow; winget install --id LibreCAD.LibreCAD -e --accept-source-agreements --accept-package-agreements; ");
+        if (onlyEngine == null || onlyEngine == "OrcaSlicer")
+            sb.Append("Write-Host '[OrcaSlicer] Installing official Windows x64 OrcaSlicer...' -ForegroundColor Yellow; winget install --id SoftFever.OrcaSlicer --architecture x64 -e --accept-source-agreements --accept-package-agreements; ");
+        sb.Append("Write-Host 'Done! Click Refresh Status or switch tabs in InfiniCAD.' -ForegroundColor Green");
         Process.Start(new ProcessStartInfo("powershell.exe", $"-NoExit -ExecutionPolicy Bypass -Command \"{sb}\"") { UseShellExecute = true });
     }
 
@@ -250,7 +264,7 @@ sealed class InfiniCADUnifiedForm : Form
             workspace = _workspaceDir,
             engines = new Dictionary<string, string?>
             {
-                ["SolidCraft"] = "Built-in Tab (solidcraft.io/app)",
+                ["SolidCraft"] = FindEngineExe("SolidCraft"),
                 ["LibreCAD"] = FindEngineExe("LibreCAD"),
                 ["OrcaSlicer"] = FindEngineExe("OrcaSlicer")
             }
@@ -286,8 +300,7 @@ sealed class InfiniCADUnifiedForm : Form
                     outPath = Path.Combine(_workspaceDir, fn);
                     File.WriteAllText(outPath, ct, Encoding.UTF8);
                 }
-                if (eng == "SolidCraft") { _tabs.SelectedIndex = 0; HideAllDockedExcept("SolidCraft"); }
-                else await EnsureDockedEngineAsync(eng, outPath);
+                await EnsureDockedEngineAsync(eng, outPath);
             }
         }
         catch { }
