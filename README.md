@@ -1,4 +1,6 @@
-# LiteCAD Unified Studio
+# InfiniCAD (LiteCAD Unified Studio)
+
+**[Download Latest Windows x64 Installer (`InfiniCAD_Setup.exe`)](https://github.com/shasta6g/litecad-unified-studio/releases/latest/download/InfiniCAD_Setup.exe)**
 
 A single Windows desktop workspace that brings together three proven open-source engineering tools alongside a built-in STEP-to-Parametric analyzer:
 
@@ -9,14 +11,14 @@ A single Windows desktop workspace that brings together three proven open-source
 | **2D DXF** | LibreCAD | Industrial 2D DXF/DWG drafting and laser/CNC formatting | `shasta6g/LibreCAD` (fork of `LibreCAD/LibreCAD`) | GPL-2.0 |
 | **3D Slicer** | OrcaSlicer | Full FDM slicing, tree supports, calibration, and G-code generation | `shasta6g/OrcaSlicer` (fork of `OrcaSlicer/OrcaSlicer`) | AGPL-3.0 |
 
-## Download & Install (Windows 10/11)
-1. Open the **Actions** tab and select the latest green **Build & Test LiteCAD Unified Setup EXE** run.
-2. Under **Artifacts**, download **LiteCAD-Unified-Setup-Windows**.
-3. Run **`LiteCAD_Unified_Setup.exe`** to install the unified app and all bundled engines.
+## Download & Install (Windows 10/11 x64)
+1. Download **`InfiniCAD_Setup.exe`** using the Latest Release link at the top of this page.
+2. Run **`InfiniCAD_Setup.exe`** to install InfiniCAD and all bundled engines.
+3. To uninstall cleanly, use **Uninstall InfiniCAD** from the Start Menu or run `Uninstall_InfiniCAD.ps1`.
 
 ## Build Locally on Windows
 Requires the .NET 8 SDK and Inno Setup 6:
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\Build_AllInOne_Installer.ps1
+powershell -ExecutionPolicy Bypass -File .\Build_InfiniCAD_Installer.ps1
 ```
-Output: `installer\LiteCAD_Unified_Setup.exe`.
+Output: `installer\InfiniCAD_Setup.exe`.
