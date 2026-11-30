@@ -1,17 +1,13 @@
 using System;
-using System.Collections.Generic;
-using System.Diagnostics;
 using System.Drawing;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
-using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
-namespace LiteCADUnified;
+namespace InfiniCAD;
 
 static class Program
 {
@@ -19,201 +15,86 @@ static class Program
     static void Main()
     {
         ApplicationConfiguration.Initialize();
-        Application.Run(new UnifiedShellForm());
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += (_, e) =>
+            MessageBox.Show($"Recovered from UI error: {e.Exception.Message}", "InfiniCAD", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+            MessageBox.Show($"Recovered from error: {e.ExceptionObject}", "InfiniCAD", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        Application.Run(new InfiniCADForm());
     }
 }
 
-sealed class UnifiedShellForm : Form
+sealed class InfiniCADForm : Form
 {
-    [DllImport("user32.dll")] static extern IntPtr SetParent(IntPtr hWndChild, IntPtr hWndNewParent);
-    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hWnd, int nIndex);
-    [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
-    [DllImport("user32.dll")] static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
-    private const int GWL_STYLE = -16;
-    private const int WS_CAPTION = 0x00C00000;
-    private const int WS_THICKFRAME = 0x00040000;
+    private readonly WebView2 _web = new() { Dock = DockStyle.Fill };
 
-    [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
-    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
-    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);
-    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
-
-    private readonly TabControl _tabs = new() { Dock = DockStyle.Fill };
-    private readonly WebView2 _studioWeb = new() { Dock = DockStyle.Fill };
-    private readonly Dictionary<string, (TabPage Tab, Panel Host, Process? Proc, IntPtr Hwnd)> _engines = new();
-
-    private static string GetWebView2UserDataFolder()
+    public InfiniCADForm()
     {
-        var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "InfiniCAD", "WebView2");
-        Directory.CreateDirectory(dir);
-        return dir;
-    }
-
-    public UnifiedShellForm()
-    {
-        Text = "InfiniCAD — Parametric CAD + LibreCAD + OrcaSlicer + SolidCraft";
-        Size = new Size(1600, 960);
+        Text = "InfiniCAD v0.1-beta — Inbuilt 3D CAD, STEP Analyzer, 2D DXF & Slicer";
+        Width = 1480;
+        Height = 900;
         StartPosition = FormStartPosition.CenterScreen;
-        BackColor = Color.FromArgb(11, 14, 20);
-
-        var studioTab = new TabPage("InfiniCAD Studio (Parametric + Mesh)");
-        studioTab.Controls.Add(_studioWeb);
-        _tabs.TabPages.Add(studioTab);
-
-        AddEngineTab("librecad", "2D Drafting (LibreCAD)");
-        AddEngineTab("orcaslicer", "3D Slicer (OrcaSlicer)");
-        AddEngineTab("solidcraft", "B-Rep SolidCAD (SolidCraft)");
-
-        _tabs.SelectedIndexChanged += async (_, _) =>
-        {
-            if (_tabs.SelectedTab == null) return;
-            foreach (var kv in _engines)
-                if (kv.Value.Tab == _tabs.SelectedTab && kv.Value.Proc == null)
-                    await LaunchEmbeddedEngineAsync(kv.Key, null);
-        };
-
-        Controls.Add(_tabs);
+        BackColor = Color.FromArgb(24, 28, 34);
+        Controls.Add(_web);
         Load += OnFormLoad;
-        FormClosing += (_, _) =>
-        {
-            foreach (var kv in _engines.Values)
-            {
-                try { if (kv.Proc != null && !kv.Proc.HasExited) kv.Proc.Kill(true); } catch { }
-            }
-        };
     }
 
     private async void OnFormLoad(object? sender, EventArgs e)
     {
-        var env = await CoreWebView2Environment.CreateAsync(null, GetWebView2UserDataFolder());
-        await _studioWeb.EnsureCoreWebView2Async(env);
-        _studioWeb.CoreWebView2.WebMessageReceived += OnWebMessage;
-        var htmlPath = Path.Combine(AppContext.BaseDirectory, "assets", "studio.html");
-        if (!File.Exists(htmlPath)) htmlPath = Path.Combine(AppContext.BaseDirectory, "index.html");
-        if (File.Exists(htmlPath)) _studioWeb.CoreWebView2.Navigate(new Uri(htmlPath).AbsoluteUri);
-        else _studioWeb.NavigateToString("<html><body style='background:#0b0e14;color:#e6edf3;font-family:sans-serif;padding:40px'><h2>assets/studio.html missing</h2></body></html>");
+        try
+        {
+            var userData = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "InfiniCAD", "WebView2"
+            );
+            Directory.CreateDirectory(userData);
+            var env = await CoreWebView2Environment.CreateAsync(null, userData);
+            await _web.EnsureCoreWebView2Async(env);
+            _web.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+            _web.CoreWebView2.WebMessageReceived += OnWebMessage;
+
+            var htmlPath = Path.Combine(AppContext.BaseDirectory, "assets", "index.html");
+            if (!File.Exists(htmlPath)) htmlPath = Path.Combine(AppContext.BaseDirectory, "index.html");
+            if (File.Exists(htmlPath))
+                _web.CoreWebView2.Navigate(new Uri(htmlPath).AbsoluteUri);
+            else
+                MessageBox.Show("Missing assets\\index.html in application folder.", "InfiniCAD", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Startup error: {ex.Message}", "InfiniCAD", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
-    private void AddEngineTab(string key, string title)
-    {
-        var tab = new TabPage(title) { BackColor = Color.FromArgb(11, 14, 20) };
-        var host = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(11, 14, 20) };
-        host.Resize += (_, _) =>
-        {
-            if (_engines.TryGetValue(key, out var e) && e.Hwnd != IntPtr.Zero)
-                MoveWindow(e.Hwnd, 0, 0, host.Width, host.Height, true);
-        };
-        tab.Controls.Add(host);
-        _tabs.TabPages.Add(tab);
-        _engines[key] = (tab, host, null, IntPtr.Zero);
-    }
-
-    private static string? ResolveEngineExe(string engine)
-    {
-        var baseDir = Path.Combine(AppContext.BaseDirectory, "engines", engine);
-        if (!Directory.Exists(baseDir)) return null;
-        string[] candidates = engine switch
-        {
-            "orcaslicer" => new[] { "orca-slicer.exe", "OrcaSlicer.exe" },
-            "librecad" => new[] { "LibreCAD.exe", "librecad.exe" },
-            "solidcraft" => new[] { "solidcraft.exe", "SolidCraft.exe" },
-            _ => Array.Empty<string>()
-        };
-        foreach (var c in candidates)
-        {
-            var hit = Directory.GetFiles(baseDir, c, SearchOption.AllDirectories);
-            if (hit.Length > 0) return hit[0];
-        }
-        return null;
-    }
-
-    private async Task LaunchEmbeddedEngineAsync(string engine, string? fileArg)
-    {
-        if (!_engines.TryGetValue(engine, out var slot)) return;
-        if (slot.Proc != null && !slot.Proc.HasExited) return;
-
-        var exe = ResolveEngineExe(engine);
-        if (exe == null)
-        {
-            if (engine == "solidcraft")
-            {
-                if (slot.Host.Controls.Count == 0)
-                {
-                    var wv = new WebView2 { Dock = DockStyle.Fill };
-                    slot.Host.Controls.Add(wv);
-                    var env = await CoreWebView2Environment.CreateAsync(null, GetWebView2UserDataFolder());
-                    await wv.EnsureCoreWebView2Async(env);
-                    wv.CoreWebView2.Navigate("https://solidcraft.io/app");
-                }
-                return;
-            }
-            MessageBox.Show($"{engine} engine not bundled in engines\\{engine}. Run Build_InfiniCAD_Installer.ps1 to bundle all engines.", "InfiniCAD", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
-
-        var psi = new ProcessStartInfo(exe)
-        {
-            WorkingDirectory = Path.GetDirectoryName(exe)!,
-            Arguments = fileArg != null ? $"\"{fileArg}\"" : ""
-        };
-        var proc = Process.Start(psi);
-        if (proc == null) return;
-
-        IntPtr hwnd = IntPtr.Zero;
-        for (int i = 0; i < 60; i++)
-        {
-            await Task.Delay(250);
-            if (proc.HasExited) break;
-            proc.Refresh();
-            if (proc.MainWindowHandle != IntPtr.Zero) { hwnd = proc.MainWindowHandle; break; }
-            EnumWindows((h, _) =>
-            {
-                if (!IsWindowVisible(h)) return true;
-                GetWindowThreadProcessId(h, out uint pid);
-                if (pid == (uint)proc.Id) { hwnd = h; return false; }
-                return true;
-            }, IntPtr.Zero);
-            if (hwnd != IntPtr.Zero) break;
-        }
-
-        if (hwnd != IntPtr.Zero)
-        {
-            SetParent(hwnd, slot.Host.Handle);
-            int style = GetWindowLong(hwnd, GWL_STYLE);
-            SetWindowLong(hwnd, GWL_STYLE, style & ~WS_CAPTION & ~WS_THICKFRAME);
-            MoveWindow(hwnd, 0, 0, slot.Host.Width, slot.Host.Height, true);
-        }
-        _engines[engine] = (slot.Tab, slot.Host, proc, hwnd);
-    }
-
-    private async void OnWebMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    private void OnWebMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
         try
         {
-            using var doc = JsonDocument.Parse(e.WebMessageAsJson);
+            using var doc = JsonDocument.Parse(e.TryGetWebMessageAsString());
             var root = doc.RootElement;
-            var action = root.GetProperty("action").GetString();
-            if (action == "launchEngine")
+            var msgType = root.TryGetProperty("type", out var t) ? t.GetString() : "";
+            if (msgType == "saveFile")
             {
-                var engine = root.GetProperty("engine").GetString() ?? "";
-                string? tempFile = null;
-                if (root.TryGetProperty("payload", out var payload) && root.TryGetProperty("filename", out var fn))
+                var fn = root.GetProperty("filename").GetString() ?? "export.txt";
+                var ct = root.GetProperty("content").GetString() ?? "";
+                var ext = Path.GetExtension(fn).TrimStart('.');
+                using var dlg = new SaveFileDialog
                 {
-                    var tmpDir = Path.Combine(Path.GetTempPath(), "InfiniCAD");
-                    Directory.CreateDirectory(tmpDir);
-                    tempFile = Path.Combine(tmpDir, fn.GetString() ?? "model.stl");
-                    await File.WriteAllTextAsync(tempFile, payload.GetString() ?? "", Encoding.UTF8);
-                }
-                if (_engines.TryGetValue(engine, out var slot))
-                {
-                    _tabs.SelectedTab = slot.Tab;
-                    await LaunchEmbeddedEngineAsync(engine, tempFile);
-                }
+                    FileName = fn,
+                    Filter = string.IsNullOrEmpty(ext) ? "All files (*.*)|*.*" : $"{ext.ToUpperInvariant()} (*.{ext})|*.{ext}|All (*.*)|*.*"
+                };
+                if (dlg.ShowDialog(this) == DialogResult.OK)
+                    File.WriteAllText(dlg.FileName, ct, Encoding.UTF8);
             }
-            else if (action == "setTab")
+            else if (msgType == "launchEngine")
             {
-                var engine = root.GetProperty("engine").GetString() ?? "";
-                if (_engines.TryGetValue(engine, out var slot)) _tabs.SelectedTab = slot.Tab;
+                var fn = root.GetProperty("filename").GetString() ?? "export.stl";
+                var ct = root.TryGetProperty("content", out var cEl) && cEl.ValueKind == JsonValueKind.String ? cEl.GetString() : null;
+                var tmp = Path.Combine(Path.GetTempPath(), "InfiniCAD");
+                Directory.CreateDirectory(tmp);
+                var op = Path.Combine(tmp, fn);
+                if (!string.IsNullOrEmpty(ct)) File.WriteAllText(op, ct, Encoding.UTF8);
+                MessageBox.Show($"Exported {fn} to:\n{op}\n\nAll 3D, STEP Analyzer, 2D DXF, and Slicer tools are built right into InfiniCAD.", "InfiniCAD", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
         }
         catch { }

@@ -1,6 +1,6 @@
 [Setup]
 AppName=InfiniCAD
-AppVersion=1.0
+AppVersion=0.1-beta
 AppPublisher=InfiniCAD Contributors
 DefaultDirName={autopf}\InfiniCAD
 DefaultGroupName=InfiniCAD

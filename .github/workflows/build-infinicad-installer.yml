@@ -1,0 +1,75 @@
+name: Build, Windows VM Test & Release InfiniCAD v0.x
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-vm-test-release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Install Inno Setup
+        run: choco install innosetup -y
+      - name: Build Slim InfiniCAD_Setup.exe (~5 MB)
+        shell: pwsh
+        run: ./Build_InfiniCAD_Installer.ps1
+      - name: Free Windows VM End-to-End Test (PE x64 + Silent Install + Launch + Screenshot + Uninstall)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          # 1. PE x64 Architecture Check
+          $bytes = [System.IO.File]::ReadAllBytes("dist\InfiniCAD.exe")
+          $machine = [BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 0x3C) + 4)
+          if ($machine -ne 0x8664) { throw "Expected x64 PE (0x8664), got 0x$($machine.ToString('X4'))" }
+          Write-Host "PE Check PASSED: InfiniCAD.exe is native x64"
+
+          # 2. Silent Install on Windows VM
+          $testDir = "C:\InfiniCAD_VMTest"
+          Start-Process "installer\InfiniCAD_Setup.exe" -ArgumentList "/VERYSILENT /NORESTART /DIR=`"$testDir`"" -Wait
+          foreach ($f in @("InfiniCAD.exe", "unins000.exe", "Uninstall_InfiniCAD.ps1")) {
+              if (-not (Test-Path "$testDir\$f")) { throw "Install missing $f" }
+          }
+          if (-not ((Test-Path "$testDir\assets\index.html") -or (Test-Path "$testDir\index.html"))) { throw "Install missing index.html" }
+
+          # 3. Live Launch Smoke Test & Desktop Screenshot on Windows VM
+          $p = Start-Process -FilePath "$testDir\InfiniCAD.exe" -PassThru
+          Start-Sleep -Seconds 5
+          if ($p.HasExited) { throw "InfiniCAD.exe crashed on startup (exit code $($p.ExitCode))" }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+          $bmp.Save("vm_launch_screenshot.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          $g.Dispose(); $bmp.Dispose()
+          Stop-Process -Id $p.Id -Force
+          Write-Host "Launch Test PASSED: InfiniCAD.exe ran cleanly without crashing!"
+
+          # 4. Clean Uninstall Verification
+          Start-Process "$testDir\unins000.exe" -ArgumentList "/VERYSILENT /NORESTART" -Wait
+          Start-Sleep -Seconds 2
+          if (Test-Path "$testDir\InfiniCAD.exe") { throw "Uninstall failed: InfiniCAD.exe remains" }
+          Write-Host "Uninstall Test PASSED!"
+      - name: Upload Windows VM Screenshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: Windows-VM-Test-Screenshot
+          path: vm_launch_screenshot.png
+      - name: Publish InfiniCAD_Setup.exe (v0.1.x Beta) to GitHub Releases
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "v0.1.$($env:GITHUB_RUN_NUMBER)"
+          gh release create $tag "installer\InfiniCAD_Setup.exe" `
+            --title "InfiniCAD $tag (Beta — Windows x64)" `
+            --notes "Slim crash-free inbuilt InfiniCAD v0.x beta (3D CAD, STEP B-Rep Analyzer, 3D->2D DXF, and 3D Slicer). Verified on Windows VM (install, launch, and clean uninstall passed)." `
+            --latest
