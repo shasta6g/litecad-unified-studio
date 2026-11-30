@@ -90,6 +90,7 @@
           <button id="btnImpSld" class="w-full text-left px-3 py-1.5 hover:bg-slate-700 text-emerald-300 font-semibold flex justify-between cursor-pointer"><span>Open Part / Assembly</span><span>.sldprt/.sldasm</span></button>
           <button id="btnImpSTEP" class="w-full text-left px-3 py-1.5 hover:bg-slate-700 text-sky-300 flex justify-between cursor-pointer"><span>Import 3D STEP</span><span>.step</span></button>
           <button id="btnImpDXF" class="w-full text-left px-3 py-1.5 hover:bg-slate-700 text-sky-300 flex justify-between cursor-pointer"><span>Import 2D DXF</span><span>.dxf</span></button>
+          <button id="btnImpImg" class="w-full text-left px-3 py-1.5 hover:bg-slate-700 text-amber-300 font-semibold flex justify-between cursor-pointer"><span>Trace Image → LiteCAD/SVG</span><span>.png/.jpg</span></button>
           <div class="border-t border-slate-700 my-1"></div>
           <div class="px-3 py-1 text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Export</div>
           <button id="btnExpSldPrt" class="w-full text-left px-3 py-1.5 hover:bg-slate-700 text-sky-300 font-semibold flex justify-between cursor-pointer"><span>Parametric Part</span><span>.sldprt</span></button>
@@ -106,6 +107,7 @@
         </div>
       </div>
       <input id="fDxf" type="file" accept=".dxf,.DXF" class="hidden" />
+      <input id="fImg" type="file" accept="image/*" class="hidden" />
       <input id="fStep" type="file" accept=".step,.stp,.STEP,.STP,.sldprt,.sldasm,.SLDPRT,.SLDASM" class="hidden" />
       <input id="fSld" type="file" accept=".sldprt,.sldasm,.SLDPRT,.SLDASM,.step,.stp,.STEP,.STP,.json" class="hidden" />
       <input id="fJson" type="file" accept=".json" class="hidden" />
@@ -198,6 +200,7 @@
       <button id="btn2dExplode" class="ac-btn"><svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="1.7"><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/></svg><span>Explode</span></button>
       <button id="btn2dErase" class="ac-btn"><svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="#f43f5e" stroke-width="1.8"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/></svg><span>Erase</span></button>
       <div class="ac-sep"></div>
+      <button id="btn2dTraceImg" class="ac-btn !bg-amber-900/40 !border-amber-500/70 !text-amber-200" title="Trace any PNG/JPG image into editable LiteCAD vectors and 1:1 SVG"><span class="text-xs font-bold text-amber-300">IMG</span><span>Image→<br>CAD/SVG</span></button>
       <button id="btn2dQuickDxf" class="ac-btn !text-indigo-300"><span class="text-xs font-bold">DXF</span><span>Export<br>.DXF</span></button>
       <button id="btn2dQuickSvg" class="ac-btn !text-emerald-300"><span class="text-xs font-bold">SVG</span><span>Export<br>1:1 SVG</span></button>
       <button id="cmdLaunchLC" class="ac-btn !bg-emerald-900/50 !border-emerald-500/70 !text-emerald-200" title="Send current 2D .DXF directly to LibreCAD desktop"><span class="text-xs font-bold text-emerald-300">LC</span><span>Open in<br>LibreCAD</span></button>
@@ -348,6 +351,44 @@
       
       <!-- FLOATING 3D FEATURE PROPERTY MANAGER (Always visible on desktop, Canvas & mobile!) -->
       <div id="pm3dBox" class="hidden absolute top-0 left-0 bottom-0 w-[290px] max-w-[88vw] bg-[#1e232c] border-r border-slate-600 p-3 z-30 text-xs flex flex-col gap-2.5 overflow-y-auto shadow-2xl"></div>
+
+      
+      <!-- IMAGE TO LITECAD / SVG VECTOR TRACER MODAL -->
+      <div id="imgTraceModal" class="hidden absolute top-14 left-1/2 -translate-x-1/2 ac-hud rounded-lg p-3.5 w-[460px] max-w-[95vw] z-40 text-xs space-y-2.5 border-amber-500/70">
+        <div class="flex justify-between items-center border-b border-slate-700 pb-1.5">
+          <span class="font-bold text-amber-300 text-sm">Image → LiteCAD &amp; 1:1 SVG Tracer</span>
+          <button id="imgTrX" class="text-slate-400 hover:text-white cursor-pointer">✕</button>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="imgTrPick" class="px-3 py-1.5 rounded bg-sky-600 hover:bg-sky-500 text-white font-semibold cursor-pointer">Choose Image (PNG/JPG)</button>
+          <span id="imgTrInfo" class="mono text-[10.5px] text-slate-400 truncate">No image loaded</span>
+        </div>
+        <div class="bg-[#11151b] border border-slate-700 rounded flex items-center justify-center p-1.5">
+          <canvas id="cImgPrev" width="420" height="210" class="max-w-full max-h-[210px] rounded"></canvas>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <div class="flex justify-between text-[10.5px] text-slate-300"><span>Threshold</span><span id="imgThVal" class="mono text-sky-300">128</span></div>
+            <input id="imgTh" type="range" min="10" max="245" value="128" class="w-full accent-amber-500" />
+          </div>
+          <div>
+            <div class="flex justify-between text-[10.5px] text-slate-300"><span>Simplify</span><span id="imgSmVal" class="mono text-sky-300">1.4</span></div>
+            <input id="imgSm" type="range" min="0.4" max="4.0" step="0.2" value="1.4" class="w-full accent-amber-500" />
+          </div>
+          <div>
+            <label class="text-[10.5px] text-slate-400">Target Width (mm)</label>
+            <input id="imgWmm" type="number" min="5" max="1000" step="5" value="80" class="ac-inp mono" />
+          </div>
+          <div class="flex items-end pb-1">
+            <label class="flex items-center gap-1.5 text-[11px] cursor-pointer"><input id="imgInv" type="checkbox" class="accent-amber-500" />Invert Dark/Light</label>
+          </div>
+        </div>
+        <div class="grid grid-cols-3 gap-1.5 pt-1 border-t border-slate-700">
+          <button id="imgToCad" class="py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer">→ LiteCAD (2D)</button>
+          <button id="imgToSvg" class="py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-semibold cursor-pointer">Download .SVG</button>
+          <button id="imgToDxf" class="py-1.5 rounded bg-sky-700 hover:bg-sky-600 text-white font-semibold cursor-pointer">Download .DXF</button>
+        </div>
+      </div>
 
       <!-- TOAST -->
       <div id="toast" class="hidden fixed bottom-12 right-4 bg-sky-600 text-white text-xs font-semibold px-3 py-1.5 rounded shadow-lg z-50"></div>
@@ -3329,6 +3370,164 @@
     if (window.chrome && window.chrome.webview) window.chrome.webview.postMessage(JSON.stringify({ type: 'launchEngine', engine: 'SolidCraft', filename: `${state.docName}.stl`, content: stl }));
     else toast('Exported .STEP — open in SolidCraft desktop or solidcraft.io');
   });
+
+
+  // ==================== 17. IMAGE TO LITECAD (2D DXF) & 1:1 SVG VECTOR TRACER ====================
+  let tracedImg = null, tracedPolysMM = [], tracedSizeMM = { w: 80, h: 80 };
+
+  function rdpSimplify(pts, eps) {
+    if (pts.length <= 3) return pts;
+    const dLine = (p, a, b) => {
+      const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+      if (l2 < 1e-9) return Math.hypot(p.x - a.x, p.y - a.y);
+      const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2));
+      return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+    };
+    const rec = arr => {
+      if (arr.length <= 2) return arr;
+      let mx = 0, idx = 0;
+      for (let i = 1; i < arr.length - 1; i++) { const d = dLine(arr[i], arr[0], arr[arr.length - 1]); if (d > mx) { mx = d; idx = i; } }
+      if (mx > eps) { const l = rec(arr.slice(0, idx + 1)), r = rec(arr.slice(idx)); return l.slice(0, -1).concat(r); }
+      return [arr[0], arr[arr.length - 1]];
+    };
+    return rec(pts);
+  }
+
+  function traceBinaryGrid(grid, W, H, epsPx) {
+    // Marching Squares iso-contour segment extraction
+    const segs = [];
+    const at = (x, y) => (x >= 0 && y >= 0 && x < W && y < H) ? grid[y * W + x] : 0;
+    const msTable = {
+      1: [[3, 2]], 2: [[2, 1]], 3: [[3, 1]], 4: [[0, 1]], 5: [[0, 3], [2, 1]], 6: [[0, 2]], 7: [[0, 3]],
+      8: [[0, 3]], 9: [[0, 2]], 10: [[0, 1], [3, 2]], 11: [[0, 1]], 12: [[3, 1]], 13: [[2, 1]], 14: [[3, 2]]
+    };
+    for (let y = 0; y < H - 1; y++) {
+      for (let x = 0; x < W - 1; x++) {
+        const c = (at(x, y) << 3) | (at(x + 1, y) << 2) | (at(x + 1, y + 1) << 1) | at(x, y + 1);
+        const pairs = msTable[c]; if (!pairs) continue;
+        const ep = [{ x: x + 0.5, y }, { x: x + 1, y: y + 0.5 }, { x: x + 0.5, y: y + 1 }, { x, y: y + 0.5 }];
+        pairs.forEach(([a, b]) => segs.push([ep[a], ep[b]]));
+      }
+    }
+    // Stitch segments into connected polylines via spatial hash
+    const adj = new Map();
+    const keyOf = p => `${Math.round(p.x * 2)},${Math.round(p.y * 2)}`;
+    segs.forEach((s, idx) => {
+      [keyOf(s[0]), keyOf(s[1])].forEach(k => { if (!adj.has(k)) adj.set(k, []); adj.get(k).push(idx); });
+    });
+    const used = new Uint8Array(segs.length), polys = [];
+    for (let i = 0; i < segs.length; i++) {
+      if (used[i]) continue;
+      used[i] = 1;
+      const chain = [segs[i][0], segs[i][1]];
+      for (let guard = 0; guard < 4000; guard++) {
+        const cur = chain[chain.length - 1], list = adj.get(keyOf(cur)) || [];
+        let nxt = -1;
+        for (const id of list) { if (!used[id]) { nxt = id; break; } }
+        if (nxt < 0) break;
+        used[nxt] = 1;
+        const [a, b] = segs[nxt];
+        const pt = keyOf(a) === keyOf(cur) ? b : a;
+        chain.push(pt);
+        if (keyOf(pt) === keyOf(chain[0])) break;
+      }
+      if (chain.length >= 4) {
+        const simp = rdpSimplify(chain, epsPx);
+        if (simp.length >= 3) polys.push(simp);
+      }
+    }
+    return polys;
+  }
+
+  function runImageTrace() {
+    if (!tracedImg) return;
+    const th = +document.getElementById('imgTh').value || 128;
+    const eps = +document.getElementById('imgSm').value || 1.4;
+    const inv = document.getElementById('imgInv').checked;
+    const targetW = Math.max(5, +document.getElementById('imgWmm').value || 80);
+    document.getElementById('imgThVal').textContent = th;
+    document.getElementById('imgSmVal').textContent = eps.toFixed(1);
+
+    // Downsample to max 220px for instant real-time Marching Squares tracing
+    const maxDim = 220, sc = Math.min(1, maxDim / Math.max(tracedImg.width, tracedImg.height));
+    const W = Math.max(8, Math.round(tracedImg.width * sc)), H = Math.max(8, Math.round(tracedImg.height * sc));
+    const off = document.createElement('canvas'); off.width = W; off.height = H;
+    const octx = off.getContext('2d');
+    octx.fillStyle = '#ffffff'; octx.fillRect(0, 0, W, H);
+    octx.drawImage(tracedImg, 0, 0, W, H);
+    const idata = octx.getImageData(0, 0, W, H).data;
+    const grid = new Uint8Array(W * H);
+    for (let i = 0; i < W * H; i++) {
+      const lum = 0.299 * idata[i * 4] + 0.587 * idata[i * 4 + 1] + 0.114 * idata[i * 4 + 2];
+      const dark = lum < th ? 1 : 0;
+      grid[i] = inv ? (1 - dark) : dark;
+    }
+
+    const polysPx = traceBinaryGrid(grid, W, H, eps);
+    const mmPerPx = targetW / W, targetH = H * mmPerPx;
+    tracedSizeMM = { w: targetW, h: targetH };
+    tracedPolysMM = polysPx.map(pl => pl.map(pt => ({ x: (pt.x - W / 2) * mmPerPx, y: (H / 2 - pt.y) * mmPerPx })));
+
+    // Render live preview on cImgPrev
+    const pc = document.getElementById('cImgPrev'), pctx = pc.getContext('2d');
+    pctx.fillStyle = '#11151b'; pctx.fillRect(0, 0, pc.width, pc.height);
+    const psc = Math.min((pc.width - 16) / W, (pc.height - 16) / H), ox = (pc.width - W * psc) / 2, oy = (pc.height - H * psc) / 2;
+    pctx.globalAlpha = 0.35; pctx.drawImage(off, ox, oy, W * psc, H * psc); pctx.globalAlpha = 1;
+    pctx.strokeStyle = '#38bdf8'; pctx.lineWidth = 1.6;
+    polysPx.forEach(pl => {
+      pctx.beginPath();
+      pl.forEach((pt, idx) => idx ? pctx.lineTo(ox + pt.x * psc, oy + pt.y * psc) : pctx.moveTo(ox + pt.x * psc, oy + pt.y * psc));
+      pctx.stroke();
+    });
+    const segCount = polysPx.reduce((s, pl) => s + pl.length - 1, 0);
+    document.getElementById('imgTrInfo').textContent = `${polysPx.length} contours · ${segCount} edges · ${targetW.toFixed(0)}×${targetH.toFixed(1)} mm`;
+  }
+
+  function buildTracedSVG() {
+    if (!tracedPolysMM.length) return null;
+    const { w, h } = tracedSizeMM, pad = 4, sw = w + pad * 2, sh = h + pad * 2;
+    const paths = tracedPolysMM.map(pl => {
+      const d = pl.map((pt, i) => `${i ? 'L' : 'M'}${(pt.x + w / 2 + pad).toFixed(3)},${(h / 2 - pt.y + pad).toFixed(3)}`).join(' ');
+      return `  <path d="${d}" fill="none" stroke="#000000" stroke-width="0.25" />`;
+    });
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${sw.toFixed(2)}mm" height="${sh.toFixed(2)}mm" viewBox="0 0 ${sw.toFixed(2)} ${sh.toFixed(2)}">\n${paths.join('\n')}\n</svg>`;
+  }
+
+  function buildTracedDXF() {
+    if (!tracedPolysMM.length) return null;
+    const o = ['0', 'SECTION', '2', 'ENTITIES'];
+    tracedPolysMM.forEach(pl => {
+      for (let i = 0; i < pl.length - 1; i++) o.push('0', 'LINE', '8', 'Cut_Outer', '10', pl[i].x.toFixed(4), '20', pl[i].y.toFixed(4), '11', pl[i + 1].x.toFixed(4), '21', pl[i + 1].y.toFixed(4));
+    });
+    o.push('0', 'ENDSEC', '0', 'EOF'); return o.join('\n');
+  }
+
+  const openImgTracer = () => document.getElementById('imgTraceModal').classList.remove('hidden');
+  on('btnImpImg', 'click', () => { openImgTracer(); document.getElementById('fImg').click(); });
+  on('btn2dTraceImg', 'click', openImgTracer);
+  on('imgTrX', 'click', () => document.getElementById('imgTraceModal').classList.add('hidden'));
+  on('imgTrPick', 'click', () => document.getElementById('fImg').click());
+  on('fImg', 'change', e => {
+    const f = e.target.files[0]; if (!f) return;
+    const r = new FileReader();
+    r.onload = () => { const im = new Image(); im.onload = () => { tracedImg = im; openImgTracer(); runImageTrace(); }; im.src = r.result; };
+    r.readAsDataURL(f); e.target.value = '';
+  });
+  ['imgTh', 'imgSm', 'imgWmm', 'imgInv'].forEach(id => on(id, 'input', runImageTrace));
+  on('imgToCad', 'click', () => {
+    if (!tracedPolysMM.length) { toast('Choose an image to trace first'); return; }
+    pushUndo2D(); let added = 0;
+    tracedPolysMM.forEach(pl => {
+      for (let i = 0; i < pl.length - 1; i++) {
+        state.ents.push({ id: uid(), type: 'line', layer: state.activeLayer, x1: pl[i].x, y1: pl[i].y, x2: pl[i + 1].x, y2: pl[i + 1].y });
+        added++;
+      }
+    });
+    document.getElementById('imgTraceModal').classList.add('hidden');
+    setMode('2d'); zoomFit2D(); toast(`Imported ${added} traced vectors into LiteCAD`);
+  });
+  on('imgToSvg', 'click', () => { const svg = buildTracedSVG(); if (!svg) { toast('Choose an image first'); return; } dl(svg, `${state.docName}_traced.svg`, 'image/svg+xml'); toast('Exported 1:1 .SVG'); });
+  on('imgToDxf', 'click', () => { const dxf = buildTracedDXF(); if (!dxf) { toast('Choose an image first'); return; } dl(dxf, `${state.docName}_traced.dxf`, 'application/dxf'); toast('Exported traced .DXF'); });
 
   function animate() { requestAnimationFrame(animate); if (state.mode !== '2d') { renderer.render(scene, camera); drawTriad(); } }
   renderLayers(); setMode('3d'); animate();
