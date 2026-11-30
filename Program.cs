@@ -42,6 +42,7 @@ sealed class InfiniCADUnifiedForm : Form
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
     [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hWnd);
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct RECT { public int Left, Top, Right, Bottom; }
@@ -198,6 +199,7 @@ sealed class InfiniCADUnifiedForm : Form
         Controls.Add(_tabs);
         Controls.Add(_sidebarPanel);
 
+        HandleCreated += (_, _) => { try { int v = 1; DwmSetWindowAttribute(Handle, 20, ref v, sizeof(int)); } catch { } };
         Load += OnFormLoad;
         Move += (_, _) => SyncActiveDockedWindow(force: false);
         LocationChanged += (_, _) => SyncActiveDockedWindow(force: false);
@@ -416,8 +418,7 @@ sealed class InfiniCADUnifiedForm : Form
         var exe = FindEngineExe(engine);
         if (exe == null)
         {
-            var r = MessageBox.Show($"Full native Windows x64 {engine} was not found.\n\nDownload & install official x64 {engine} automatically now?", $"InfiniCAD — Install {engine}", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-            if (r == DialogResult.Yes) RunEngineInstaller(engine);
+            if (await ShowInstallPromptAsync(engine)) RunEngineInstaller(engine);
             return;
         }
         slot.IsLaunching = true;
@@ -559,7 +560,8 @@ sealed class InfiniCADUnifiedForm : Form
             else if (msgType == "installEngines")
             {
                 var only = root.TryGetProperty("engine", out var en) ? en.GetString() : null;
-                RunEngineInstaller(string.IsNullOrEmpty(only) ? null : only);
+                var target = string.IsNullOrEmpty(only) ? null : only;
+                if (await ShowInstallPromptAsync(target)) RunEngineInstaller(target);
             }
             else if (msgType == "launchEngine")
             {

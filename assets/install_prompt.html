@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>InfiniCAD Setup Prompt</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; height: 100%; overflow: hidden;
+      background:
+        radial-gradient(circle at 15% 15%, rgba(56,189,248,0.24), transparent 45%),
+        radial-gradient(circle at 85% 85%, rgba(16,185,129,0.20), transparent 48%),
+        #0b101b;
+      color: #f8fafc;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      display: flex; align-items: center; justify-content: center;
+      padding: 16px; user-select: none;
+    }
+    .card {
+      width: 100%; height: 100%;
+      background: linear-gradient(145deg, rgba(255,255,255,0.11), rgba(255,255,255,0.03));
+      backdrop-filter: blur(26px) saturate(185%);
+      border: 1px solid rgba(255,255,255,0.18);
+      box-shadow: 0 20px 50px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.28);
+      border-radius: 24px;
+      padding: 22px 24px;
+      display: flex; flex-direction: column; justify-content: space-between;
+    }
+    .hdr { display: flex; align-items: center; gap: 14px; }
+    .hdr img { width: 48px; height: 48px; border-radius: 14px; box-shadow: 0 6px 18px rgba(56,189,248,0.35); }
+    .title { font-size: 19px; font-weight: 700; letter-spacing: -0.01em; }
+    .sub { font-size: 12.5px; color: #cbd5e1; margin-top: 2px; line-height: 1.4; }
+    .list { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
+    .item {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 14px; border-radius: 16px;
+      background: rgba(15, 23, 42, 0.55);
+      border: 1px solid rgba(255,255,255,0.12);
+    }
+    .item-l { display: flex; align-items: center; gap: 10px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; }
+    .name { font-size: 13px; font-weight: 600; }
+    .desc { font-size: 11px; color: #94a3b8; }
+    .pill {
+      font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 999px;
+      background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.14);
+    }
+    .actions { display: flex; justify-content: flex-end; gap: 10px; }
+    .btn {
+      padding: 10px 20px; border-radius: 999px; font-size: 13px; font-weight: 600;
+      cursor: pointer; border: 1px solid rgba(255,255,255,0.18);
+      transition: transform 0.12s ease, background 0.12s ease;
+    }
+    .btn:hover { transform: translateY(-1px); }
+    .btn-tonal { background: rgba(255,255,255,0.08); color: #e2e8f0; }
+    .btn-tonal:hover { background: rgba(255,255,255,0.16); }
+    .btn-primary {
+      background: linear-gradient(135deg, #0ea5e9, #10b981);
+      border-color: rgba(186,230,253,0.55);
+      color: #06131f; font-weight: 700;
+      box-shadow: 0 6px 20px rgba(14,165,233,0.35);
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div>
+      <div class="hdr">
+        <img src="logo.png" alt="InfiniCAD" />
+        <div>
+          <div id="pTitle" class="title">Install Native CAD &amp; Slicer Engines</div>
+          <div id="pSub" class="sub">Install or repair the official Windows x64 engines so they run seamlessly inside InfiniCAD.</div>
+        </div>
+      </div>
+
+      <div class="list">
+        <div class="item">
+          <div class="item-l"><span class="dot" style="background:#38bdf8;"></span><div><div class="name">SolidCraft (3D Parametric CAD)</div><div class="desc">Full native Windows x64 desktop build</div></div></div>
+          <span id="stSC" class="pill">Checking…</span>
+        </div>
+        <div class="item">
+          <div class="item-l"><span class="dot" style="background:#34d399;"></span><div><div class="name">LibreCAD (2D DXF Drafting)</div><div class="desc">Full native Windows x64 2D CAD</div></div></div>
+          <span id="stLC" class="pill">Checking…</span>
+        </div>
+        <div class="item">
+          <div class="item-l"><span class="dot" style="background:#2dd4bf;"></span><div><div class="name">OrcaSlicer (3D Print Slicer)</div><div class="desc">Full native Windows x64 FDM slicer</div></div></div>
+          <span id="stOR" class="pill">Checking…</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="actions">
+      <button id="btnCancel" class="btn btn-tonal">Not Now</button>
+      <button id="btnInstall" class="btn btn-primary">Install / Repair Engines</button>
+    </div>
+  </div>
+<script>
+  const post = obj => { if (window.chrome && window.chrome.webview) window.chrome.webview.postMessage(JSON.stringify(obj)); };
+  document.getElementById('btnCancel').onclick = () => post({ type: 'cancel' });
+  document.getElementById('btnInstall').onclick = () => post({ type: 'confirm' });
+
+  if (window.chrome && window.chrome.webview) {
+    window.chrome.webview.addEventListener('message', ev => {
+      try {
+        const d = JSON.parse(ev.data);
+        if (d.type === 'init') {
+          if (d.target) {
+            document.getElementById('pTitle').textContent = `Install Native ${d.target}`;
+            document.getElementById('pSub').textContent = `${d.target} isn't detected yet. Click below to download and install the official Windows x64 build inside InfiniCAD.`;
+            document.getElementById('btnInstall').textContent = `Install ${d.target} Now`;
+          }
+          const setP = (id, ok) => {
+            const el = document.getElementById(id);
+            el.textContent = ok ? 'Installed ✓' : 'Needs Install';
+            el.style.color = ok ? '#6ee7b7' : '#fcd34d';
+            el.style.borderColor = ok ? 'rgba(52,211,153,0.45)' : 'rgba(251,191,36,0.45)';
+          };
+          setP('stSC', !!d.engines.SolidCraft);
+          setP('stLC', !!d.engines.LibreCAD);
+          setP('stOR', !!d.engines.OrcaSlicer);
+        }
+      } catch {}
+    });
+    post({ type: 'ready' });
+  }
+</script>
+</body>
+</html>
