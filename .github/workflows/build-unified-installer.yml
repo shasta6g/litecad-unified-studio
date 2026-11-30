@@ -1,7 +1,10 @@
-name: Build & Test LiteCAD Unified Setup EXE
+name: Build & Release InfiniCAD Setup EXE
 on:
   push:
+    branches: [ main ]
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build-and-test:
     runs-on: windows-latest
@@ -12,26 +15,30 @@ jobs:
           dotnet-version: '8.0.x'
       - name: Install Inno Setup
         run: choco install innosetup -y
-      - name: Build Unified EXE, Bundle Engines & Compile Installer
+      - name: Build InfiniCAD EXE, Bundle Engines & Compile Installer
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: ./Build_AllInOne_Installer.ps1
+        run: ./Build_InfiniCAD_Installer.ps1
       - name: Run Integration & Package Verification Tests
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          if (-not (Test-Path "dist\LiteCADUnified.exe")) { throw "Missing dist\LiteCADUnified.exe" }
-          if (-not (Test-Path "installer\LiteCAD_Unified_Setup.exe")) { throw "Missing installer\LiteCAD_Unified_Setup.exe" }
-          Write-Host "LiteCADUnified.exe size:" (Get-Item "dist\LiteCADUnified.exe").Length "bytes"
-          Write-Host "LiteCAD_Unified_Setup.exe size:" (Get-Item "installer\LiteCAD_Unified_Setup.exe").Length "bytes"
-          Write-Host "SHA256:" (Get-FileHash "installer\LiteCAD_Unified_Setup.exe" -Algorithm SHA256).Hash
-          Write-Host "assets/index.html present:" (Test-Path "dist\assets\index.html")
+          if (-not (Test-Path "dist\InfiniCAD.exe")) { throw "Missing dist\InfiniCAD.exe" }
+          if (-not (Test-Path "installer\InfiniCAD_Setup.exe")) { throw "Missing installer\InfiniCAD_Setup.exe" }
+          Write-Host "InfiniCAD.exe size:" (Get-Item "dist\InfiniCAD.exe").Length "bytes"
+          Write-Host "InfiniCAD_Setup.exe size:" (Get-Item "installer\InfiniCAD_Setup.exe").Length "bytes"
+          Write-Host "SHA256:" (Get-FileHash "installer\InfiniCAD_Setup.exe" -Algorithm SHA256).Hash
           Get-ChildItem -Path "dist\engines" -Recurse -Filter "*.exe" | Select-Object FullName
       - name: Upload Tested Windows Installer
         uses: actions/upload-artifact@v4
         with:
-          name: LiteCAD-Unified-Setup-Windows
-          path: |
-            installer/LiteCAD_Unified_Setup.exe
-            dist/
+          name: InfiniCAD_Setup
+          path: installer/InfiniCAD_Setup.exe
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          gh release create "v1.0.$($env:GITHUB_RUN_NUMBER)" "installer\InfiniCAD_Setup.exe" --title "InfiniCAD v1.0.$($env:GITHUB_RUN_NUMBER) (Windows x64)" --latest
