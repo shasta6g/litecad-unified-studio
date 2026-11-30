@@ -245,7 +245,7 @@ sealed class InfiniCADUnifiedForm : Form
 
         // 1. Check %LocalAppData%\InfiniCAD\engines\<engine> recursively (auto-installed portable x64 builds)
         var pattern = engine switch { "SolidCraft" => "solidcraft.exe", "LibreCAD" => "LibreCAD.exe", "OrcaSlicer" => "orca-slicer.exe", _ => "*.exe" };
-        foreach (var rootDir in new[] { Path.Combine(_localEnginesDir, engine.ToLowerInvariant()), Path.Combine(appDir, "engines", engine.ToLowerInvariant()) })
+        foreach (var rootDir in new[] { Path.Combine(appDir, "engines", engine.ToLowerInvariant()), Path.Combine(_localEnginesDir, engine.ToLowerInvariant()) })
         {
             if (!Directory.Exists(rootDir)) continue;
             var hit = Directory.GetFiles(rootDir, pattern, SearchOption.AllDirectories)

@@ -1,4 +1,4 @@
-name: Build, Windows VM Test & Release InfiniCAD v0.x
+name: Build, Windows VM Test & Release InfiniCAD All-in-One
 
 on:
   push:
@@ -18,10 +18,12 @@ jobs:
           dotnet-version: '8.0.x'
       - name: Install Inno Setup
         run: choco install innosetup -y
-      - name: Build Slim InfiniCAD_Setup.exe (~5 MB)
+      - name: Build All-in-One InfiniCAD_Setup.exe (InfiniCAD + SolidCraft + LibreCAD + OrcaSlicer)
         shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ./Build_InfiniCAD_Installer.ps1
-      - name: Free Windows VM End-to-End Test (PE x64 + Silent Install + Launch + Screenshot + Uninstall)
+      - name: Windows VM End-to-End Test (PE x64 + Silent Install + Bundled Engines + Launch + Uninstall)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -34,14 +36,22 @@ jobs:
           # 2. Silent Install on Windows VM
           $testDir = "C:\InfiniCAD_VMTest"
           Start-Process "installer\InfiniCAD_Setup.exe" -ArgumentList "/VERYSILENT /NORESTART /DIR=`"$testDir`"" -Wait
-          foreach ($f in @("InfiniCAD.exe", "unins000.exe", "Uninstall_InfiniCAD.ps1")) {
+          foreach ($f in @("InfiniCAD.exe", "unins000.exe", "Uninstall_InfiniCAD.ps1", "assets\index.html", "assets\sidebar.html")) {
               if (-not (Test-Path "$testDir\$f")) { throw "Install missing $f" }
           }
-          if (-not ((Test-Path "$testDir\assets\index.html") -or (Test-Path "$testDir\index.html"))) { throw "Install missing index.html" }
 
-          # 3. Live Launch Smoke Test & Desktop Screenshot on Windows VM
+          # 3. Verify all 3 native x64 engines were installed together inside $testDir\engines
+          $sc = Get-ChildItem "$testDir\engines\solidcraft" -Recurse -Filter "solidcraft.exe" | Where-Object { $_.Name -notmatch "cli" } | Select-Object -First 1
+          $lc = Get-ChildItem "$testDir\engines\librecad" -Recurse -Filter "LibreCAD.exe" | Select-Object -First 1
+          $or = Get-ChildItem "$testDir\engines\orcaslicer" -Recurse -Filter "orca-slicer.exe" | Select-Object -First 1
+          if (-not $sc) { throw "Bundled solidcraft.exe missing after install!" }
+          if (-not $lc) { throw "Bundled LibreCAD.exe missing after install!" }
+          if (-not $or) { throw "Bundled orca-slicer.exe missing after install!" }
+          Write-Host "All 3 bundled engines verified: $($sc.FullName), $($lc.FullName), $($or.FullName)"
+
+          # 4. Live Launch Smoke Test & Desktop Screenshot on Windows VM
           $p = Start-Process -FilePath "$testDir\InfiniCAD.exe" -PassThru
-          Start-Sleep -Seconds 5
+          Start-Sleep -Seconds 6
           if ($p.HasExited) { throw "InfiniCAD.exe crashed on startup (exit code $($p.ExitCode))" }
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -51,25 +61,27 @@ jobs:
           $bmp.Save("vm_launch_screenshot.png", [System.Drawing.Imaging.ImageFormat]::Png)
           $g.Dispose(); $bmp.Dispose()
           Stop-Process -Id $p.Id -Force
+          Get-Process -Name "solidcraft","LibreCAD","orca-slicer" -ErrorAction SilentlyContinue | Stop-Process -Force
           Write-Host "Launch Test PASSED: InfiniCAD.exe ran cleanly without crashing!"
 
-          # 4. Clean Uninstall Verification
+          # 5. Clean Uninstall Verification
           Start-Process "$testDir\unins000.exe" -ArgumentList "/VERYSILENT /NORESTART" -Wait
-          Start-Sleep -Seconds 2
+          Start-Sleep -Seconds 3
           if (Test-Path "$testDir\InfiniCAD.exe") { throw "Uninstall failed: InfiniCAD.exe remains" }
+          if (Test-Path "$testDir\engines") { throw "Uninstall failed: bundled engines remain" }
           Write-Host "Uninstall Test PASSED!"
       - name: Upload Windows VM Screenshot
         uses: actions/upload-artifact@v4
         with:
           name: Windows-VM-Test-Screenshot
           path: vm_launch_screenshot.png
-      - name: Publish InfiniCAD_Setup.exe (v0.1.x Beta) to GitHub Releases
+      - name: Publish All-in-One InfiniCAD_Setup.exe (v0.1.x Beta) to GitHub Releases
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = "v0.1.$($env:GITHUB_RUN_NUMBER)"
           gh release create $tag "installer\InfiniCAD_Setup.exe" `
-            --title "InfiniCAD $tag (Beta — Windows x64)" `
-            --notes "Slim crash-free inbuilt InfiniCAD v0.x beta (3D CAD, STEP B-Rep Analyzer, 3D->2D DXF, and 3D Slicer). Verified on Windows VM (install, launch, and clean uninstall passed)." `
+            --title "InfiniCAD $tag (All-in-One Beta — Windows x64)" `
+            --notes "All-in-one Windows x64 installer bundling InfiniCAD (collapsible Liquid Glass contextual sidebar + Bridge & Converters) together with full native x64 SolidCraft, LibreCAD, and OrcaSlicer. Verified on Windows VM (silent install, bundled engine verification, live launch, and clean uninstall passed)." `
             --latest

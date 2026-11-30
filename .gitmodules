@@ -1,0 +1,9 @@
+[submodule "engines/solidcraft"]
+	path = engines/solidcraft
+	url = https://github.com/shasta6g/solidcraft.git
+[submodule "engines/librecad"]
+	path = engines/librecad
+	url = https://github.com/shasta6g/LibreCAD.git
+[submodule "engines/orcaslicer"]
+	path = engines/orcaslicer
+	url = https://github.com/shasta6g/OrcaSlicer.git

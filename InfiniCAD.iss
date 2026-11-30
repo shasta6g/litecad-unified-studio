@@ -4,13 +4,14 @@ AppVersion=0.1-beta
 AppPublisher=InfiniCAD Contributors
 DefaultDirName={autopf}\InfiniCAD
 DefaultGroupName=InfiniCAD
-UninstallDisplayName=InfiniCAD
+UninstallDisplayName=InfiniCAD (SolidCraft + LibreCAD + OrcaSlicer)
 UninstallDisplayIcon={app}\InfiniCAD.exe
 Uninstallable=yes
 OutputDir=installer
 OutputBaseFilename=InfiniCAD_Setup
-Compression=lzma2/max
-SolidCompression=yes
+Compression=lzma2/fast
+SolidCompression=no
+LZMANumBlockThreads=4
 LZMAUseSeparateProcess=yes
 ArchitecturesInstallIn64BitMode=x64compatible
 
