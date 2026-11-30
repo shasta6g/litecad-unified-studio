@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>InfiniCAD Sidebar</title>
+  <style>
+    :root {
+      --bg: #0b101b;
+      --glass-bg: linear-gradient(145deg, rgba(255,255,255,0.095), rgba(255,255,255,0.025));
+      --glass-border: rgba(255,255,255,0.16);
+      --glass-highlight: rgba(255,255,255,0.24);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; height: 100%; overflow: hidden;
+      background:
+        radial-gradient(circle at 85% 12%, rgba(56,189,248,0.18), transparent 45%),
+        radial-gradient(circle at 15% 82%, rgba(16,185,129,0.14), transparent 50%),
+        radial-gradient(circle at 50% 50%, rgba(99,102,241,0.10), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      user-select: none;
+    }
+    .mono { font-family: ui-monospace, Consolas, monospace; }
+
+    /* Liquid Glass Surfaces */
+    .glass-card {
+      background: var(--glass-bg);
+      backdrop-filter: blur(22px) saturate(180%);
+      -webkit-backdrop-filter: blur(22px) saturate(180%);
+      border: 1px solid var(--glass-border);
+      box-shadow: 0 8px 28px rgba(0,0,0,0.38), inset 0 1px 0 var(--glass-highlight);
+      border-radius: 14px;
+      padding: 11px;
+    }
+    .glass-btn {
+      width: 100%;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 9px 12px;
+      border-radius: 11px;
+      border: 1px solid rgba(255,255,255,0.18);
+      background: linear-gradient(135deg, rgba(255,255,255,0.13), rgba(255,255,255,0.04));
+      box-shadow: 0 4px 16px rgba(0,0,0,0.25), inset 0 1px 0 rgba(255,255,255,0.25);
+      color: #fff; font-size: 12px; font-weight: 600; cursor: pointer;
+      transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+      text-align: left;
+    }
+    .glass-btn:hover {
+      transform: translateY(-1px);
+      border-color: rgba(255,255,255,0.32);
+      box-shadow: 0 6px 20px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.35);
+    }
+    .glass-btn:active { transform: translateY(0); }
+
+    .accent-sky { background: linear-gradient(135deg, rgba(14,165,233,0.42), rgba(2,132,199,0.22)); border-color: rgba(56,189,248,0.45); }
+    .accent-emerald { background: linear-gradient(135deg, rgba(16,185,129,0.40), rgba(5,150,105,0.20)); border-color: rgba(52,211,153,0.45); }
+    .accent-teal { background: linear-gradient(135deg, rgba(20,184,166,0.40), rgba(13,148,136,0.20)); border-color: rgba(45,212,191,0.45); }
+    .accent-amber { background: linear-gradient(135deg, rgba(245,158,11,0.40), rgba(217,119,6,0.20)); border-color: rgba(251,191,36,0.45); }
+    .accent-indigo { background: linear-gradient(135deg, rgba(99,102,241,0.40), rgba(79,70,229,0.20)); border-color: rgba(129,140,248,0.45); }
+
+    .glass-input, .glass-select {
+      width: 100%;
+      background: rgba(10,15,26,0.65);
+      border: 1px solid rgba(255,255,255,0.16);
+      border-radius: 9px;
+      color: #f8fafc;
+      padding: 6px 8px;
+      font-size: 11.5px;
+      outline: none;
+    }
+    .glass-input:focus, .glass-select:focus { border-color: rgba(56,189,248,0.65); }
+
+    /* Expanded vs Collapsed Rail */
+    #expanded { display: flex; flex-direction: column; height: 100%; padding: 10px; gap: 10px; overflow-y: auto; }
+    #expanded::-webkit-scrollbar { width: 5px; }
+    #expanded::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.15); border-radius: 99px; }
+
+    #collapsed {
+      display: none; flex-direction: column; align-items: center; justify-content: space-between;
+      height: 100%; padding: 10px 4px;
+      background: linear-gradient(180deg, rgba(255,255,255,0.06), rgba(255,255,255,0.02));
+      border-left: 1px solid rgba(255,255,255,0.14);
+    }
+    .rail-btn {
+      width: 30px; height: 30px; border-radius: 10px;
+      border: 1px solid rgba(255,255,255,0.2);
+      background: rgba(255,255,255,0.09); color: #fff;
+      font-size: 15px; font-weight: 700; cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .rail-btn:hover { background: rgba(56,189,248,0.3); border-color: rgba(56,189,248,0.55); }
+    .rail-label {
+      writing-mode: vertical-rl; transform: rotate(180deg);
+      font-size: 10px; letter-spacing: 0.18em; font-weight: 700; color: #94a3b8; text-transform: uppercase;
+    }
+
+    .badge { display: inline-flex; align-items: center; gap: 6px; font-size: 10.5px; font-weight: 700; padding: 3px 9px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.07); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+    .section-label { font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
+    .hidden { display: none !important; }
+    .dim-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 6px; }
+    .dim-lbl { font-size: 9.5px; color: var(--muted); display: block; margin-bottom: 2px; }
+    .feat-chip { font-size: 10.5px; padding: 4px 7px; border-radius: 7px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.09); margin-top: 4px; }
+  </style>
+</head>
+<body>
+  <!-- COLLAPSED RAIL -->
+  <div id="collapsed">
+    <button id="btnExpand" class="rail-btn" title="Show InfiniCAD Sidebar">‹</button>
+    <div id="railTabText" class="rail-label">InfiniCAD Tools</div>
+    <span id="railDot" class="dot" style="background:#38bdf8;"></span>
+  </div>
+
+  <!-- EXPANDED LIQUID GLASS SIDEBAR -->
+  <div id="expanded">
+    <!-- HEADER -->
+    <div class="glass-card" style="padding:10px 12px; display:flex; align-items:center; justify-content:space-between; gap:8px;">
+      <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+        <div style="width:28px; height:28px; border-radius:9px; background:linear-gradient(135deg,#38bdf8,#6366f1); display:flex; align-items:center; justify-content:center; font-weight:900; font-size:14px; flex-shrink:0;">∞</div>
+        <div style="min-width:0;">
+          <div style="font-size:13px; font-weight:700; white-space:nowrap;">Infini<span style="color:#38bdf8;">CAD</span> <span class="mono" style="font-size:9.5px; color:#fbbf24;">v0.1</span></div>
+          <div id="activeTabBadge" style="font-size:10.5px; color:#94a3b8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">SolidCraft · 3D CAD</div>
+        </div>
+      </div>
+      <button id="btnCollapse" class="rail-btn" title="Hide Sidebar" style="width:28px; height:28px; font-size:14px;">›</button>
+    </div>
+
+    <!-- ACTIVE 3D MODEL CARD (SHARED ACROSS CAD / SLICER TABS) -->
+    <div id="cardModel" class="glass-card">
+      <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;">
+        <span class="section-label" style="margin:0;">Active Bridge Part</span>
+        <button id="btnLoadModel" style="background:rgba(56,189,248,0.2); border:1px solid rgba(56,189,248,0.45); color:#bae6fd; border-radius:7px; padding:3px 8px; font-size:10.5px; font-weight:600; cursor:pointer;">Load .STEP / .STL</button>
+      </div>
+      <div id="modelNone" style="font-size:11px; color:#94a3b8; line-height:1.4;">No part loaded in Bridge yet. Load a <span class="mono">.STEP</span> or <span class="mono">.STL</span> to analyze B-Rep features, scale, project to DXF, or slice.</div>
+      <div id="modelInfo" class="hidden">
+        <div id="modelName" style="font-size:12px; font-weight:700; color:#7dd3fc; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"></div>
+        <div id="modelMeta" style="font-size:10.5px; color:#cbd5e1; margin-top:2px;"></div>
+        <div id="scaleBox" class="dim-grid">
+          <div><span class="dim-lbl">X (mm)</span><input id="sX" type="number" step="0.5" class="glass-input mono" /></div>
+          <div><span class="dim-lbl">Y (mm)</span><input id="sY" type="number" step="0.5" class="glass-input mono" /></div>
+          <div><span class="dim-lbl">Z (mm)</span><input id="sZ" type="number" step="0.5" class="glass-input mono" /></div>
+        </div>
+        <div id="modelFeats" style="max-height:110px; overflow-y:auto; margin-top:6px;"></div>
+      </div>
+    </div>
+
+    <!-- CONTEXTUAL ACTIONS: 1. SOLIDCRAFT TAB -->
+    <div id="secSC" class="glass-card" style="display:flex; flex-direction:column; gap:7px;">
+      <div class="section-label" style="color:#7dd3fc;">SolidCraft (3D CAD) Tools</div>
+      <button class="glass-btn accent-emerald" onclick="act('projectToLC')"><span>Project 3D → Open in LibreCAD</span><span>.DXF ↗</span></button>
+      <div style="display:flex; gap:6px; align-items:center;">
+        <select id="projViewSC" class="glass-select" style="flex:1;">
+          <option value="top">Top View (XZ)</option>
+          <option value="front">Front View (XY)</option>
+          <option value="right">Right View (YZ)</option>
+        </select>
+        <button class="glass-btn" style="width:auto; padding:6px 10px;" onclick="act('saveProjSvg')">1:1 .SVG</button>
+      </div>
+      <button class="glass-btn accent-teal" onclick="act('sendToOR')"><span>Send 3D → Open in OrcaSlicer</span><span>.STL ↗</span></button>
+      <button class="glass-btn accent-indigo" onclick="switchTab('Bridge & Converters')"><span>Open 3D B-Rep Inspector</span><span>↗</span></button>
+      <button class="glass-btn" onclick="launch('SolidCraft')"><span>Relaunch / Re-dock SolidCraft</span><span>↻</span></button>
+    </div>
+
+    <!-- CONTEXTUAL ACTIONS: 2. LIBRECAD TAB -->
+    <div id="secLC" class="glass-card hidden" style="display:flex; flex-direction:column; gap:7px;">
+      <div class="section-label" style="color:#6ee7b7;">LibreCAD (2D DXF) Tools</div>
+      <button class="glass-btn accent-amber" onclick="openImageTracer()"><span>Image → LibreCAD Vectorizer</span><span>.DXF / .SVG</span></button>
+      <div style="border-top:1px solid rgba(255,255,255,0.1); padding-top:7px; margin-top:2px;">
+        <div class="section-label" style="margin-bottom:5px;">3D Part → 2D Projection</div>
+        <select id="projViewLC" class="glass-select" style="margin-bottom:6px;">
+          <option value="top">Top View (XZ Plane)</option>
+          <option value="front">Front View (XY Plane)</option>
+          <option value="right">Right View (YZ Plane)</option>
+        </select>
+        <div style="display:flex; gap:6px;">
+          <button class="glass-btn accent-emerald" style="flex:1;" onclick="act('projectToLC')"><span>Project → LibreCAD</span><span>.DXF</span></button>
+          <button class="glass-btn" style="width:auto; padding:8px 10px;" onclick="act('saveProjSvg')">.SVG</button>
+        </div>
+      </div>
+      <button class="glass-btn" onclick="post({type:'openDxfDialog'})"><span>Open .DXF File in LibreCAD</span><span>📂</span></button>
+      <button class="glass-btn" onclick="launch('LibreCAD')"><span>Relaunch / Re-dock LibreCAD</span><span>↻</span></button>
+    </div>
+
+    <!-- CONTEXTUAL ACTIONS: 3. ORCASLICER TAB -->
+    <div id="secOR" class="glass-card hidden" style="display:flex; flex-direction:column; gap:7px;">
+      <div class="section-label" style="color:#5eead4;">OrcaSlicer (3D Print) Tools</div>
+      <button class="glass-btn accent-teal" onclick="act('sendToOR')"><span>Send Scaled .STL → OrcaSlicer</span><span>↗</span></button>
+      <button class="glass-btn" onclick="act('saveStl')"><span>Save Scaled .STL to Disk</span><span>💾</span></button>
+      <button class="glass-btn accent-sky" onclick="post({type:'openModelDialog'})"><span>Load New .STEP / .STL to Slice</span><span>+</span></button>
+      <button class="glass-btn" onclick="launch('OrcaSlicer')"><span>Relaunch / Re-dock OrcaSlicer</span><span>↻</span></button>
+    </div>
+
+    <!-- CONTEXTUAL ACTIONS: 4. BRIDGE TAB -->
+    <div id="secBR" class="glass-card hidden" style="display:flex; flex-direction:column; gap:7px;">
+      <div class="section-label" style="color:#a5b4fc;">Quick Switch Native Apps</div>
+      <button class="glass-btn accent-sky" onclick="switchTab('SolidCraft')"><span>1. SolidCraft (3D CAD)</span><span>→</span></button>
+      <button class="glass-btn accent-emerald" onclick="switchTab('LibreCAD')"><span>2. LibreCAD (2D DXF)</span><span>→</span></button>
+      <button class="glass-btn accent-teal" onclick="switchTab('OrcaSlicer')"><span>3. OrcaSlicer (Slicer)</span><span>→</span></button>
+    </div>
+
+    <!-- ENGINE STATUS & WORKSPACE FOOTER -->
+    <div class="glass-card" style="margin-top:auto; display:flex; flex-direction:column; gap:7px;">
+      <div style="display:flex; align-items:center; justify-content:space-between;">
+        <span class="section-label" style="margin:0;">Native Engines</span>
+        <button onclick="post({type:'getStatus'})" style="background:none; border:none; color:#94a3b8; cursor:pointer; font-size:12px;" title="Refresh status">↻</button>
+      </div>
+      <div style="display:flex; flex-wrap:wrap; gap:5px;">
+        <span id="bSC" class="badge"><span class="dot" style="background:#fbbf24;"></span>SolidCraft</span>
+        <span id="bLC" class="badge"><span class="dot" style="background:#fbbf24;"></span>LibreCAD</span>
+        <span id="bOR" class="badge"><span class="dot" style="background:#fbbf24;"></span>OrcaSlicer</span>
+      </div>
+      <div style="display:flex; gap:6px; margin-top:2px;">
+        <button class="glass-btn" style="flex:1; padding:7px 9px; font-size:11px;" onclick="post({type:'openWorkspace'})"><span>Workspace</span><span>📁</span></button>
+        <button class="glass-btn accent-sky" style="flex:1; padding:7px 9px; font-size:11px;" onclick="post({type:'installEngines'})"><span>Install Missing</span><span>⬇</span></button>
+      </div>
+    </div>
+  </div>
+
+<script>
+  const post = obj => {
+    if (window.chrome && window.chrome.webview) window.chrome.webview.postMessage(JSON.stringify(obj));
+  };
+  let currentTab = 'SolidCraft';
+
+  const getActiveView = () => currentTab === 'LibreCAD'
+    ? document.getElementById('projViewLC').value
+    : document.getElementById('projViewSC').value;
+
+  window.act = action => post({ type: 'bridgeAction', action, view: getActiveView() });
+  window.launch = engine => post({ type: 'launchEngine', engine });
+  window.switchTab = tab => post({ type: 'switchTab', tab });
+  window.openImageTracer = () => post({ type: 'openImageTracer' });
+
+  document.getElementById('btnCollapse').onclick = () => post({ type: 'toggleSidebar', collapsed: true });
+  document.getElementById('btnExpand').onclick = () => post({ type: 'toggleSidebar', collapsed: false });
+  document.getElementById('btnLoadModel').onclick = () => post({ type: 'openModelDialog' });
+
+  ['sX', 'sY', 'sZ'].forEach(id => {
+    document.getElementById(id).addEventListener('change', () => {
+      post({
+        type: 'bridgeAction',
+        action: 'setScale',
+        x: +document.getElementById('sX').value,
+        y: +document.getElementById('sY').value,
+        z: +document.getElementById('sZ').value
+      });
+    });
+  });
+
+  function applyTab(tab, collapsed) {
+    currentTab = tab || 'SolidCraft';
+    document.getElementById('expanded').style.display = collapsed ? 'none' : 'flex';
+    document.getElementById('collapsed').style.display = collapsed ? 'flex' : 'none';
+
+    const meta = {
+      'SolidCraft': { label: 'SolidCraft · 3D CAD', color: '#38bdf8', sec: 'secSC' },
+      'LibreCAD':   { label: 'LibreCAD · 2D DXF', color: '#34d399', sec: 'secLC' },
+      'OrcaSlicer': { label: 'OrcaSlicer · Slicer', color: '#2dd4bf', sec: 'secOR' },
+      'Bridge & Converters': { label: 'Bridge & Converters', color: '#818cf8', sec: 'secBR' }
+    }[currentTab] || { label: currentTab, color: '#38bdf8', sec: 'secSC' };
+
+    document.getElementById('activeTabBadge').textContent = meta.label;
+    document.getElementById('railTabText').textContent = meta.label;
+    document.getElementById('railDot').style.background = meta.color;
+
+    ['secSC', 'secLC', 'secOR', 'secBR'].forEach(id => {
+      document.getElementById(id).classList.toggle('hidden', id !== meta.sec);
+    });
+    document.getElementById('cardModel').classList.toggle('hidden', currentTab === 'Bridge & Converters');
+  }
+
+  if (window.chrome && window.chrome.webview) {
+    window.chrome.webview.addEventListener('message', ev => {
+      try {
+        const d = JSON.parse(ev.data);
+        if (d.type === 'tabChanged') applyTab(d.tab, !!d.collapsed);
+        else if (d.type === 'engineStatus') {
+          const upd = (id, name, ok) => {
+            document.getElementById(id).innerHTML = `<span class="dot" style="background:${ok ? '#34d399' : '#fbbf24'};"></span>${name}`;
+          };
+          upd('bSC', 'SolidCraft', !!d.engines.SolidCraft);
+          upd('bLC', 'LibreCAD', !!d.engines.LibreCAD);
+          upd('bOR', 'OrcaSlicer', !!d.engines.OrcaSlicer);
+        } else if (d.type === 'modelSummary') {
+          document.getElementById('modelNone').classList.add('hidden');
+          document.getElementById('modelInfo').classList.remove('hidden');
+          document.getElementById('modelName').textContent = d.name || 'Part';
+          document.getElementById('modelMeta').textContent = d.meta || '';
+          document.getElementById('sX').value = d.x;
+          document.getElementById('sY').value = d.y;
+          document.getElementById('sZ').value = d.z;
+          document.getElementById('modelFeats').innerHTML = (d.feats || []).slice(0, 8)
+            .map(f => `<div class="feat-chip mono">● ${f}</div>`).join('');
+        }
+      } catch {}
+    });
+    post({ type: 'sidebarReady' });
+  }
+</script>
+</body>
+</html>

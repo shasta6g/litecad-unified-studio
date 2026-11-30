@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -44,54 +45,97 @@ sealed class InfiniCADUnifiedForm : Form
     private const int SW_HIDE = 0;
     private const int SW_SHOWNOACTIVATE = 4;
 
-    private readonly TabControl _tabs = new() { Dock = DockStyle.Fill };
+    private const int SidebarExpandedWidth = 316;
+    private const int SidebarCollapsedWidth = 42;
+
+    private readonly TabControl _tabs = new()
+    {
+        Dock = DockStyle.Fill,
+        DrawMode = TabDrawMode.OwnerDrawFixed,
+        SizeMode = TabSizeMode.Fixed,
+        ItemSize = new Size(176, 36),
+        Padding = new Point(12, 6)
+    };
+    private readonly Panel _sidebarPanel = new()
+    {
+        Dock = DockStyle.Right,
+        Width = SidebarExpandedWidth,
+        BackColor = Color.FromArgb(13, 18, 29)
+    };
+    private readonly WebView2 _sidebarWeb = new() { Dock = DockStyle.Fill };
     private readonly WebView2 _bridgeWeb = new() { Dock = DockStyle.Fill };
+
     private readonly Dictionary<string, (TabPage Tab, Panel Host, Process? Proc, IntPtr Hwnd)> _docked = new();
     private readonly string _workspaceDir;
     private readonly string _localEnginesDir;
     private CoreWebView2Environment? _wvEnv;
     private readonly System.Windows.Forms.Timer _syncTimer = new() { Interval = 180 };
+    private bool _sidebarCollapsed = false;
+    private string? _lastModelSummaryJson;
 
     public InfiniCADUnifiedForm()
     {
-        Text = "InfiniCAD v0.1-beta — Full Native SolidCraft · LibreCAD · OrcaSlicer";
-        Width = 1520;
-        Height = 940;
+        Text = "InfiniCAD v0.1-beta — SolidCraft · LibreCAD · OrcaSlicer";
+        Width = 1560;
+        Height = 950;
         StartPosition = FormStartPosition.CenterScreen;
-        BackColor = Color.FromArgb(20, 24, 31);
+        BackColor = Color.FromArgb(11, 16, 27);
         _workspaceDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "InfiniCAD", "Workspace");
         _localEnginesDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "InfiniCAD", "engines");
         Directory.CreateDirectory(_workspaceDir);
         Directory.CreateDirectory(_localEnginesDir);
 
+        _tabs.DrawItem += OnDrawTabItem;
+
         // EXACT TAB ORDER: 1. SolidCraft -> 2. LibreCAD -> 3. OrcaSlicer -> 4. Bridge & Converters
         // ALL THREE run the FULL NATIVE Windows x64 Desktop executables (NEVER WebView2 WebGPU!)
         foreach (var eng in new[] { "SolidCraft", "LibreCAD", "OrcaSlicer" })
         {
-            var tp = new TabPage(eng) { BackColor = BackColor };
-            var host = new Panel { Dock = DockStyle.Fill, BackColor = BackColor };
+            var tp = new TabPage(eng) { BackColor = Color.FromArgb(11, 16, 27) };
+            var host = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(11, 16, 27) };
+            var accent = eng switch
+            {
+                "SolidCraft" => Color.FromArgb(14, 165, 233),
+                "LibreCAD" => Color.FromArgb(16, 185, 129),
+                _ => Color.FromArgb(20, 184, 166)
+            };
             var btn = new Button
             {
-                Text = $"Launch Full Native {eng} (x64) inside this tab",
-                ForeColor = Color.White, BackColor = Color.FromArgb(2, 132, 199),
-                FlatStyle = FlatStyle.Flat, Width = 380, Height = 44
+                Text = $"Launch Full Native {eng} (x64)",
+                ForeColor = Color.White,
+                BackColor = Color.FromArgb(24, 34, 52),
+                FlatStyle = FlatStyle.Flat,
+                Font = new Font("Segoe UI", 10.5f, FontStyle.Bold),
+                Width = 340,
+                Height = 48,
+                Cursor = Cursors.Hand
             };
+            btn.FlatAppearance.BorderColor = accent;
+            btn.FlatAppearance.BorderSize = 1;
             btn.Click += async (_, _) => await EnsureDockedEngineAsync(eng, null);
             host.Controls.Add(btn);
-            host.Resize += (_, _) => { btn.Left = (host.Width - btn.Width) / 2; btn.Top = (host.Height - btn.Height) / 2; SyncActiveDockedWindow(); };
+            host.Resize += (_, _) =>
+            {
+                btn.Left = Math.Max(12, (host.Width - btn.Width) / 2);
+                btn.Top = Math.Max(12, (host.Height - btn.Height) / 2);
+                SyncActiveDockedWindow();
+            };
             tp.Controls.Add(host);
             _tabs.TabPages.Add(tp);
             _docked[eng] = (tp, host, null, IntPtr.Zero);
         }
 
-        var tBridge = new TabPage("Bridge & Converters") { BackColor = BackColor };
+        var tBridge = new TabPage("Bridge & Converters") { BackColor = Color.FromArgb(11, 16, 27) };
         tBridge.Controls.Add(_bridgeWeb);
         _tabs.TabPages.Add(tBridge);
+
+        _sidebarPanel.Controls.Add(_sidebarWeb);
 
         _tabs.SelectedIndexChanged += async (_, _) =>
         {
             var cur = _tabs.SelectedTab?.Text ?? "";
             HideAllDockedExcept(cur);
+            SendTabChangedToSidebar(cur);
             if (_docked.ContainsKey(cur))
             {
                 if (_docked[cur].Proc != null && !_docked[cur].Proc!.HasExited) SyncActiveDockedWindow();
@@ -99,7 +143,10 @@ sealed class InfiniCADUnifiedForm : Form
             }
         };
 
+        // Add _tabs first, then _sidebarPanel so WinForms docks _sidebarPanel on the right and _tabs fills remaining space
         Controls.Add(_tabs);
+        Controls.Add(_sidebarPanel);
+
         Load += OnFormLoad;
         Move += (_, _) => SyncActiveDockedWindow();
         Resize += (_, _) => { if (WindowState == FormWindowState.Minimized) HideAllDockedExcept(""); else SyncActiveDockedWindow(); };
@@ -115,6 +162,38 @@ sealed class InfiniCADUnifiedForm : Form
         };
     }
 
+    private void OnDrawTabItem(object? sender, DrawItemEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var tab = _tabs.TabPages[e.Index];
+        bool selected = e.Index == _tabs.SelectedIndex;
+
+        var bg = selected ? Color.FromArgb(26, 38, 58) : Color.FromArgb(13, 18, 29);
+        using (var br = new SolidBrush(bg)) g.FillRectangle(br, e.Bounds);
+
+        var rect = new Rectangle(e.Bounds.X + 3, e.Bounds.Y + 3, e.Bounds.Width - 6, e.Bounds.Height - 6);
+        if (selected)
+        {
+            Color accent = tab.Text switch
+            {
+                "SolidCraft" => Color.FromArgb(56, 189, 248),
+                "LibreCAD" => Color.FromArgb(52, 211, 153),
+                "OrcaSlicer" => Color.FromArgb(45, 212, 191),
+                _ => Color.FromArgb(129, 140, 248)
+            };
+            using var pen = new Pen(Color.FromArgb(95, accent), 1f);
+            g.DrawRectangle(pen, rect);
+            using var bar = new SolidBrush(accent);
+            g.FillRectangle(bar, rect.X + 10, rect.Bottom - 2, rect.Width - 20, 2);
+        }
+
+        using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+        using var font = new Font("Segoe UI", 9.5f, selected ? FontStyle.Bold : FontStyle.Regular);
+        using var textBrush = new SolidBrush(selected ? Color.FromArgb(241, 245, 249) : Color.FromArgb(148, 163, 184));
+        g.DrawString(tab.Text, font, textBrush, e.Bounds, sf);
+    }
+
     private async Task<CoreWebView2Environment> GetEnvAsync()
     {
         if (_wvEnv != null) return _wvEnv;
@@ -124,17 +203,31 @@ sealed class InfiniCADUnifiedForm : Form
         return _wvEnv;
     }
 
+    private string ResolveAsset(string filename)
+    {
+        var p = Path.Combine(AppContext.BaseDirectory, "assets", filename);
+        if (File.Exists(p)) return p;
+        return Path.Combine(AppContext.BaseDirectory, filename);
+    }
+
     private async void OnFormLoad(object? sender, EventArgs e)
     {
         try
         {
             var env = await GetEnvAsync();
+
             await _bridgeWeb.EnsureCoreWebView2Async(env);
             _bridgeWeb.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
             _bridgeWeb.CoreWebView2.WebMessageReceived += OnBridgeMessage;
-            var htmlPath = Path.Combine(AppContext.BaseDirectory, "assets", "index.html");
-            if (!File.Exists(htmlPath)) htmlPath = Path.Combine(AppContext.BaseDirectory, "index.html");
-            if (File.Exists(htmlPath)) _bridgeWeb.CoreWebView2.Navigate(new Uri(htmlPath).AbsoluteUri);
+            var bridgeHtml = ResolveAsset("index.html");
+            if (File.Exists(bridgeHtml)) _bridgeWeb.CoreWebView2.Navigate(new Uri(bridgeHtml).AbsoluteUri);
+
+            await _sidebarWeb.EnsureCoreWebView2Async(env);
+            _sidebarWeb.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+            _sidebarWeb.CoreWebView2.WebMessageReceived += OnSidebarMessage;
+            var sidebarHtml = ResolveAsset("sidebar.html");
+            if (File.Exists(sidebarHtml)) _sidebarWeb.CoreWebView2.Navigate(new Uri(sidebarHtml).AbsoluteUri);
+
             if (FindEngineExe("SolidCraft") != null) await EnsureDockedEngineAsync("SolidCraft", null);
         }
         catch (Exception ex)
@@ -256,32 +349,163 @@ sealed class InfiniCADUnifiedForm : Form
         Process.Start(new ProcessStartInfo("powershell.exe", $"-NoExit -ExecutionPolicy Bypass -Command \"{sb}\"") { UseShellExecute = true });
     }
 
-    private void SendStatusToBridge()
+    private string BuildStatusPayload() => JsonSerializer.Serialize(new
     {
-        var payload = JsonSerializer.Serialize(new
+        type = "engineStatus",
+        workspace = _workspaceDir,
+        engines = new Dictionary<string, string?>
         {
-            type = "engineStatus",
-            workspace = _workspaceDir,
-            engines = new Dictionary<string, string?>
-            {
-                ["SolidCraft"] = FindEngineExe("SolidCraft"),
-                ["LibreCAD"] = FindEngineExe("LibreCAD"),
-                ["OrcaSlicer"] = FindEngineExe("OrcaSlicer")
-            }
-        });
+            ["SolidCraft"] = FindEngineExe("SolidCraft"),
+            ["LibreCAD"] = FindEngineExe("LibreCAD"),
+            ["OrcaSlicer"] = FindEngineExe("OrcaSlicer")
+        }
+    });
+
+    private void SendStatusToAll()
+    {
+        var payload = BuildStatusPayload();
         _bridgeWeb.CoreWebView2?.PostWebMessageAsString(payload);
+        _sidebarWeb.CoreWebView2?.PostWebMessageAsString(payload);
+    }
+
+    private void SendTabChangedToSidebar(string tabName)
+    {
+        var payload = JsonSerializer.Serialize(new { type = "tabChanged", tab = tabName, collapsed = _sidebarCollapsed });
+        _sidebarWeb.CoreWebView2?.PostWebMessageAsString(payload);
+    }
+
+    private void SetSidebarCollapsed(bool collapsed)
+    {
+        _sidebarCollapsed = collapsed;
+        _sidebarPanel.Width = collapsed ? SidebarCollapsedWidth : SidebarExpandedWidth;
+        SendTabChangedToSidebar(_tabs.SelectedTab?.Text ?? "SolidCraft");
+        SyncActiveDockedWindow();
+    }
+
+    private void SwitchToTab(string tabName)
+    {
+        foreach (TabPage tp in _tabs.TabPages)
+        {
+            if (string.Equals(tp.Text, tabName, StringComparison.OrdinalIgnoreCase))
+            {
+                _tabs.SelectedTab = tp;
+                return;
+            }
+        }
+    }
+
+    private async void OnSidebarMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        try
+        {
+            var raw = e.TryGetWebMessageAsString();
+            using var doc = JsonDocument.Parse(raw);
+            var root = doc.RootElement;
+            var msgType = root.TryGetProperty("type", out var t) ? t.GetString() : "";
+
+            if (msgType == "sidebarReady")
+            {
+                _sidebarWeb.CoreWebView2?.PostWebMessageAsString(BuildStatusPayload());
+                SendTabChangedToSidebar(_tabs.SelectedTab?.Text ?? "SolidCraft");
+                if (!string.IsNullOrEmpty(_lastModelSummaryJson))
+                    _sidebarWeb.CoreWebView2?.PostWebMessageAsString(_lastModelSummaryJson);
+            }
+            else if (msgType == "toggleSidebar")
+            {
+                bool next = root.TryGetProperty("collapsed", out var c) ? c.GetBoolean() : !_sidebarCollapsed;
+                SetSidebarCollapsed(next);
+            }
+            else if (msgType == "switchTab")
+            {
+                var target = root.TryGetProperty("tab", out var tb) ? tb.GetString() ?? "" : "";
+                SwitchToTab(target);
+            }
+            else if (msgType == "getStatus") SendStatusToAll();
+            else if (msgType == "openWorkspace") Process.Start(new ProcessStartInfo("explorer.exe", $"\"{_workspaceDir}\"") { UseShellExecute = true });
+            else if (msgType == "installEngines")
+            {
+                var only = root.TryGetProperty("engine", out var en) ? en.GetString() : null;
+                RunEngineInstaller(string.IsNullOrEmpty(only) ? null : only);
+            }
+            else if (msgType == "launchEngine")
+            {
+                var eng = root.GetProperty("engine").GetString() ?? "";
+                await EnsureDockedEngineAsync(eng, null);
+            }
+            else if (msgType == "openModelDialog")
+            {
+                using var dlg = new OpenFileDialog
+                {
+                    Title = "Load .STEP or .STL into InfiniCAD",
+                    Filter = "3D CAD Models (*.step;*.stp;*.stl)|*.step;*.stp;*.STEP;*.STP;*.stl;*.STL|All Files (*.*)|*.*",
+                    InitialDirectory = _workspaceDir
+                };
+                if (dlg.ShowDialog(this) == DialogResult.OK)
+                {
+                    var text = File.ReadAllText(dlg.FileName);
+                    var payload = JsonSerializer.Serialize(new { type = "loadModelData", filename = Path.GetFileName(dlg.FileName), content = text });
+                    _bridgeWeb.CoreWebView2?.PostWebMessageAsString(payload);
+                }
+            }
+            else if (msgType == "openImageTracer")
+            {
+                using var dlg = new OpenFileDialog
+                {
+                    Title = "Select Image to Trace → LibreCAD (.DXF) / .SVG",
+                    Filter = "Images (*.png;*.jpg;*.jpeg;*.bmp;*.webp)|*.png;*.jpg;*.jpeg;*.bmp;*.webp|All Files (*.*)|*.*",
+                    InitialDirectory = _workspaceDir
+                };
+                if (dlg.ShowDialog(this) == DialogResult.OK)
+                {
+                    var ext = Path.GetExtension(dlg.FileName).TrimStart('.').ToLowerInvariant();
+                    if (ext == "jpg") ext = "jpeg";
+                    var b64 = Convert.ToBase64String(File.ReadAllBytes(dlg.FileName));
+                    var dataUrl = $"data:image/{ext};base64,{b64}";
+                    SwitchToTab("Bridge & Converters");
+                    _bridgeWeb.CoreWebView2?.PostWebMessageAsString(JsonSerializer.Serialize(new { type = "openImageData", dataUrl }));
+                }
+                else
+                {
+                    SwitchToTab("Bridge & Converters");
+                    _bridgeWeb.CoreWebView2?.PostWebMessageAsString(JsonSerializer.Serialize(new { type = "showImageOverlay" }));
+                }
+            }
+            else if (msgType == "openDxfDialog")
+            {
+                using var dlg = new OpenFileDialog
+                {
+                    Title = "Open .DXF in LibreCAD",
+                    Filter = "DXF Drawings (*.dxf)|*.dxf;*.DXF|All Files (*.*)|*.*",
+                    InitialDirectory = _workspaceDir
+                };
+                if (dlg.ShowDialog(this) == DialogResult.OK)
+                    await EnsureDockedEngineAsync("LibreCAD", dlg.FileName);
+            }
+            else if (msgType == "bridgeAction")
+            {
+                // Forward actions like projectToLC, saveProjSvg, sendToOR, saveStl, setScale directly to _bridgeWeb
+                _bridgeWeb.CoreWebView2?.PostWebMessageAsString(raw);
+            }
+        }
+        catch { }
     }
 
     private async void OnBridgeMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
         try
         {
-            using var doc = JsonDocument.Parse(e.TryGetWebMessageAsString());
+            var raw = e.TryGetWebMessageAsString();
+            using var doc = JsonDocument.Parse(raw);
             var root = doc.RootElement;
             var msgType = root.TryGetProperty("type", out var t) ? t.GetString() : "";
-            if (msgType == "getStatus") SendStatusToBridge();
+            if (msgType == "getStatus") SendStatusToAll();
             else if (msgType == "openWorkspace") Process.Start(new ProcessStartInfo("explorer.exe", $"\"{_workspaceDir}\"") { UseShellExecute = true });
             else if (msgType == "installEngines") RunEngineInstaller(null);
+            else if (msgType == "modelSummary")
+            {
+                _lastModelSummaryJson = raw;
+                _sidebarWeb.CoreWebView2?.PostWebMessageAsString(raw);
+            }
             else if (msgType == "saveFile")
             {
                 var fn = root.GetProperty("filename").GetString() ?? "export.txt";

@@ -3,28 +3,40 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>InfiniCAD v0.1-beta — SolidCraft · LibreCAD · OrcaSlicer Interface Layer</title>
+  <title>InfiniCAD v0.1-beta — Bridge &amp; Converters</title>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <style>
-    html,body{margin:0;height:100%;overflow:hidden;background:#14181f;color:#e2e8f0;font-family:system-ui,-apple-system,sans-serif}
+    html,body{
+      margin:0;height:100%;overflow:hidden;color:#f1f5f9;font-family:"Segoe UI",system-ui,-apple-system,sans-serif;
+      background:
+        radial-gradient(circle at 18% 18%, rgba(56,189,248,0.16), transparent 42%),
+        radial-gradient(circle at 82% 80%, rgba(16,185,129,0.13), transparent 46%),
+        #0b101b;
+    }
     .mono{font-family:ui-monospace,Consolas,monospace}
-    .tab-btn{padding:6px 14px;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer;transition:all .12s}
-    .tab-on{background:#0284c7;color:#fff}
+    .glass{
+      background:linear-gradient(145deg,rgba(255,255,255,0.09),rgba(255,255,255,0.025));
+      backdrop-filter:blur(22px) saturate(180%);
+      -webkit-backdrop-filter:blur(22px) saturate(180%);
+      border:1px solid rgba(255,255,255,0.16);
+      box-shadow:0 8px 30px rgba(0,0,0,0.38), inset 0 1px 0 rgba(255,255,255,0.22);
+    }
+    .tab-btn{padding:6px 14px;border-radius:9px;font-size:12px;font-weight:600;cursor:pointer;transition:all .14s;border:1px solid transparent}
+    .tab-on{background:linear-gradient(135deg,rgba(14,165,233,0.45),rgba(2,132,199,0.25));border-color:rgba(56,189,248,0.5);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,0.28)}
     .tab-off{color:#94a3b8}
-    .tab-off:hover{color:#fff;background:#1e293b}
+    .tab-off:hover{color:#fff;background:rgba(255,255,255,0.08)}
   </style>
 </head>
 <body class="flex flex-col h-screen">
-  <!-- TOP BAR: EXACT TAB ORDER (SolidCraft -> LibreCAD -> Slicer) + ENGINE STATUS -->
-  <header class="bg-[#1b2029] border-b border-slate-700 px-3 py-2 flex items-center justify-between gap-2 shrink-0">
+  <!-- LIQUID GLASS TOP BAR -->
+  <header class="glass mx-2.5 mt-2.5 rounded-2xl px-3.5 py-2 flex items-center justify-between gap-2 shrink-0">
     <div class="flex items-center gap-3">
       <div class="flex items-center gap-2">
-        <div class="w-7 h-7 rounded bg-gradient-to-br from-sky-500 to-indigo-600 flex items-center justify-center font-black text-white text-sm">∞</div>
-        <span class="font-bold text-sm tracking-tight">Infini<span class="text-sky-400">CAD</span> <span class="mono text-[10px] text-amber-400">v0.1-beta</span></span>
+        <div class="w-7 h-7 rounded-lg bg-gradient-to-br from-sky-400 to-indigo-600 flex items-center justify-center font-black text-white text-sm shadow">∞</div>
+        <span class="font-bold text-sm tracking-tight">Infini<span class="text-sky-400">CAD</span> <span class="mono text-[10px] text-amber-300">Bridge</span></span>
       </div>
-      <!-- EXACT TAB ORDER: SolidCraft | LibreCAD | Slicer -->
-      <nav class="flex items-center bg-[#12161c] p-0.5 rounded-lg border border-slate-700">
+      <nav class="flex items-center bg-black/30 p-0.5 rounded-xl border border-white/10">
         <button id="tSC" class="tab-btn tab-on">1. SolidCraft (3D)</button>
         <button id="tLC" class="tab-btn tab-off">2. LibreCAD (2D DXF)</button>
         <button id="tOR" class="tab-btn tab-off">3. OrcaSlicer</button>
@@ -32,17 +44,17 @@
     </div>
 
     <div class="flex items-center gap-2 text-xs">
-      <button id="btnOpenStep" class="px-3 py-1.5 rounded bg-sky-600 hover:bg-sky-500 text-white font-semibold cursor-pointer">Load .STEP / .STL</button>
-      <button id="btnOpenImg" class="px-3 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-white font-semibold cursor-pointer">Image → DXF/SVG</button>
-      <button id="btnInstallEng" class="px-2.5 py-1.5 rounded bg-slate-700 hover:bg-slate-600 text-slate-100 font-semibold cursor-pointer">Install Engines</button>
-      <button id="btnRefresh" class="px-2 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer" title="Refresh detected engines">↻</button>
+      <button id="btnOpenStep" class="px-3 py-1.5 rounded-xl bg-sky-500/30 hover:bg-sky-500/45 border border-sky-400/45 text-white font-semibold cursor-pointer transition">Load .STEP / .STL</button>
+      <button id="btnOpenImg" class="px-3 py-1.5 rounded-xl bg-amber-500/30 hover:bg-amber-500/45 border border-amber-400/45 text-white font-semibold cursor-pointer transition">Image → DXF/SVG</button>
+      <button id="btnInstallEng" class="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-slate-100 font-semibold cursor-pointer transition">Install Engines</button>
+      <button id="btnRefresh" class="px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-slate-300 cursor-pointer" title="Refresh detected engines">↻</button>
       <input id="fModel" type="file" accept=".step,.stp,.STEP,.STP,.stl,.STL" class="hidden" />
       <input id="fImg" type="file" accept="image/*" class="hidden" />
     </div>
   </header>
 
   <!-- ENGINE STATUS STRIP -->
-  <div class="bg-[#161a22] border-b border-slate-800 px-3 py-1.5 flex items-center justify-between text-[11px] shrink-0">
+  <div class="mx-2.5 mt-1.5 px-3.5 py-1.5 rounded-xl bg-white/[0.04] border border-white/10 flex items-center justify-between text-[11px] shrink-0">
     <div class="flex items-center gap-4">
       <span id="stSC" class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-amber-400"></span><b>SolidCraft:</b> Checking...</span>
       <span id="stLC" class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-amber-400"></span><b>LibreCAD:</b> Checking...</span>
@@ -51,91 +63,94 @@
     <button id="btnWsFolder" class="text-sky-400 hover:text-sky-300 mono cursor-pointer">Open Shared Workspace Folder ↗</button>
   </div>
 
-  <!-- MAIN AREA: 3D STEP/MODEL PREVIEW + CONTEXTUAL BRIDGE PANEL -->
-  <div class="flex flex-1 min-h-0">
-    <main class="flex-1 relative bg-[#12161d]">
+  <!-- MAIN AREA: 3D STEP/MODEL PREVIEW + CONTEXTUAL LIQUID GLASS PANEL -->
+  <div class="flex flex-1 min-h-0 p-2.5 gap-2.5">
+    <main class="flex-1 relative rounded-2xl overflow-hidden border border-white/15 bg-[#0d121d] shadow-2xl">
       <canvas id="c3d" class="block w-full h-full"></canvas>
+
       <!-- IMAGE TRACER OVERLAY (Shown when tracing PNG/JPG) -->
-      <div id="imgOverlay" class="hidden absolute inset-0 bg-[#12161d] p-4 flex flex-col gap-3 z-20">
-        <div class="flex justify-between items-center border-b border-slate-700 pb-2">
+      <div id="imgOverlay" class="hidden absolute inset-0 bg-[#0b101b]/95 backdrop-blur-xl p-4 flex flex-col gap-3 z-20">
+        <div class="flex justify-between items-center border-b border-white/15 pb-2">
           <span class="font-bold text-amber-300 text-sm">Image → LibreCAD (.DXF) &amp; 1:1 .SVG Vectorizer</span>
-          <button id="imgClose" class="px-2.5 py-1 rounded bg-slate-700 hover:bg-slate-600 text-white text-xs cursor-pointer">✕ Back to 3D</button>
+          <button id="imgClose" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-white text-xs cursor-pointer">✕ Back to 3D</button>
         </div>
-        <div class="flex-1 bg-[#0d1015] border border-slate-700 rounded flex items-center justify-center p-2 min-h-0">
+        <div class="flex-1 bg-black/40 border border-white/15 rounded-xl flex items-center justify-center p-2 min-h-0">
           <canvas id="cImgPrev" width="760" height="420" class="max-w-full max-h-full"></canvas>
         </div>
         <div class="grid grid-cols-2 md:grid-cols-5 gap-2 items-end text-xs">
-          <div><label class="text-slate-400 text-[10px]">Threshold (<span id="thV">128</span>)</label><input id="imgTh" type="range" min="10" max="245" value="128" class="w-full accent-amber-500" /></div>
-          <div><label class="text-slate-400 text-[10px]">Simplify (<span id="smV">1.4</span>)</label><input id="imgSm" type="range" min="0.4" max="4.0" step="0.2" value="1.4" class="w-full accent-amber-500" /></div>
-          <div><label class="text-slate-400 text-[10px]">Target Width (mm)</label><input id="imgW" type="number" value="80" min="5" max="1000" class="w-full bg-[#1a202c] border border-slate-600 rounded px-2 py-1 mono text-white" /></div>
-          <label class="flex items-center gap-1.5 pb-1.5 cursor-pointer"><input id="imgInv" type="checkbox" class="accent-amber-500" />Invert</label>
+          <div><label class="text-slate-400 text-[10px]">Threshold (<span id="thV">128</span>)</label><input id="imgTh" type="range" min="10" max="245" value="128" class="w-full accent-amber-400" /></div>
+          <div><label class="text-slate-400 text-[10px]">Simplify (<span id="smV">1.4</span>)</label><input id="imgSm" type="range" min="0.4" max="4.0" step="0.2" value="1.4" class="w-full accent-amber-400" /></div>
+          <div><label class="text-slate-400 text-[10px]">Target Width (mm)</label><input id="imgW" type="number" value="80" min="5" max="1000" class="w-full bg-black/40 border border-white/20 rounded-lg px-2 py-1 mono text-white" /></div>
+          <label class="flex items-center gap-1.5 pb-1.5 cursor-pointer"><input id="imgInv" type="checkbox" class="accent-amber-400" />Invert</label>
           <div class="flex gap-1.5">
-            <button id="btnTrToLC" class="flex-1 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer">→ LibreCAD</button>
-            <button id="btnTrSvg" class="px-2.5 py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-semibold cursor-pointer">.SVG</button>
+            <button id="btnTrToLC" class="flex-1 py-1.5 rounded-xl bg-emerald-500/35 hover:bg-emerald-500/50 border border-emerald-400/50 text-white font-bold cursor-pointer">→ LibreCAD</button>
+            <button id="btnTrSvg" class="px-2.5 py-1.5 rounded-xl bg-indigo-500/35 hover:bg-indigo-500/50 border border-indigo-400/50 text-white font-semibold cursor-pointer">.SVG</button>
           </div>
         </div>
       </div>
 
       <div id="emptyHint" class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none text-center px-6 gap-2">
-        <div class="text-lg font-bold text-slate-200">InfiniCAD — Unified Open-Source CAD Bridge</div>
-        <div class="text-xs text-slate-400 max-w-md">Design in real <b>SolidCraft</b>, draft/format DXFs in real <b>LibreCAD</b>, and slice in real <b>OrcaSlicer</b>. Load any <code>.STEP</code>, <code>.STL</code>, or image here to analyze B-Rep features and hand off between engines in 1 click.</div>
+        <div class="glass px-6 py-5 rounded-2xl max-w-md">
+          <div class="text-lg font-bold text-slate-100">InfiniCAD — Unified CAD Interface Layer</div>
+          <div class="text-xs text-slate-300 mt-1.5 leading-relaxed">Design in native <b>SolidCraft</b>, draft in native <b>LibreCAD</b>, and slice in native <b>OrcaSlicer</b>. Load any <code>.STEP</code>, <code>.STL</code>, or image here—or directly from the collapsible sidebar on any CAD tab.</div>
+        </div>
       </div>
-      <div id="toast" class="hidden fixed bottom-5 right-5 bg-sky-600 text-white text-xs font-semibold px-3 py-2 rounded shadow-lg z-50"></div>
+      <div id="toast" class="hidden fixed bottom-5 left-5 glass text-sky-200 text-xs font-semibold px-3.5 py-2 rounded-xl z-50"></div>
     </main>
 
-    <!-- RIGHT WORKSPACE BRIDGE PANEL -->
-    <aside class="w-80 bg-[#1b2029] border-l border-slate-700 p-3.5 overflow-y-auto text-xs space-y-3 shrink-0">
+    <!-- RIGHT BRIDGE INSPECTOR PANEL -->
+    <aside class="w-80 glass rounded-2xl p-3.5 overflow-y-auto text-xs space-y-3 shrink-0">
       <!-- PANEL 1: SOLIDCRAFT -->
       <div id="pSC" class="space-y-3">
-        <div class="font-bold text-sky-400 text-sm border-b border-slate-700 pb-1.5">1. SolidCraft (3D Parametric CAD)</div>
-        <button id="launchSC" class="w-full py-2 rounded bg-sky-600 hover:bg-sky-500 text-white font-bold cursor-pointer">Launch Real SolidCraft ↗</button>
-        <div class="p-2.5 rounded bg-[#12161c] border border-slate-700 space-y-2">
+        <div class="font-bold text-sky-300 text-sm border-b border-white/15 pb-1.5">1. SolidCraft (3D Parametric CAD)</div>
+        <button id="launchSC" class="w-full py-2 rounded-xl bg-sky-500/35 hover:bg-sky-500/50 border border-sky-400/50 text-white font-bold cursor-pointer">Launch Real SolidCraft ↗</button>
+        <div class="p-2.5 rounded-xl bg-black/30 border border-white/10 space-y-2">
           <div class="font-semibold text-slate-200">STEP B-Rep Feature Analyzer</div>
           <div id="stepSummary" class="text-[11px] text-slate-400">Load a <code>.STEP</code> file to recognize planar Extrude Bosses, Extrude Cuts, Fillets, Chamfers, and Holes.</div>
           <div id="stepDims" class="hidden grid grid-cols-3 gap-1.5 pt-1">
-            <div><label class="text-[10px] text-slate-400">X (mm)</label><input id="sX" type="number" step="0.5" class="w-full bg-[#1b2029] border border-slate-600 rounded px-1.5 py-1 mono text-white" /></div>
-            <div><label class="text-[10px] text-slate-400">Y (mm)</label><input id="sY" type="number" step="0.5" class="w-full bg-[#1b2029] border border-slate-600 rounded px-1.5 py-1 mono text-white" /></div>
-            <div><label class="text-[10px] text-slate-400">Z (mm)</label><input id="sZ" type="number" step="0.5" class="w-full bg-[#1b2029] border border-slate-600 rounded px-1.5 py-1 mono text-white" /></div>
+            <div><label class="text-[10px] text-slate-400">X (mm)</label><input id="sX" type="number" step="0.5" class="w-full bg-black/40 border border-white/20 rounded-lg px-1.5 py-1 mono text-white" /></div>
+            <div><label class="text-[10px] text-slate-400">Y (mm)</label><input id="sY" type="number" step="0.5" class="w-full bg-black/40 border border-white/20 rounded-lg px-1.5 py-1 mono text-white" /></div>
+            <div><label class="text-[10px] text-slate-400">Z (mm)</label><input id="sZ" type="number" step="0.5" class="w-full bg-black/40 border border-white/20 rounded-lg px-1.5 py-1 mono text-white" /></div>
           </div>
           <div id="stepFeats" class="space-y-1 max-h-44 overflow-y-auto mono text-[10.5px]"></div>
         </div>
-        <div class="space-y-1.5 pt-1 border-t border-slate-700">
+        <div class="space-y-1.5 pt-1 border-t border-white/10">
           <div class="text-[10.5px] uppercase tracking-wider text-slate-400 font-semibold">Transfer Active 3D Part</div>
-          <button id="xferToLC" class="w-full py-2 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer">Project 3D → Open in LibreCAD (.DXF)</button>
-          <button id="xferToOR" class="w-full py-2 rounded bg-teal-600 hover:bg-teal-500 text-white font-bold cursor-pointer">Send 3D → Open in OrcaSlicer (.STL)</button>
+          <button id="xferToLC" class="w-full py-2 rounded-xl bg-emerald-500/35 hover:bg-emerald-500/50 border border-emerald-400/50 text-white font-bold cursor-pointer">Project 3D → Open in LibreCAD (.DXF)</button>
+          <button id="xferToOR" class="w-full py-2 rounded-xl bg-teal-500/35 hover:bg-teal-500/50 border border-teal-400/50 text-white font-bold cursor-pointer">Send 3D → Open in OrcaSlicer (.STL)</button>
         </div>
       </div>
 
       <!-- PANEL 2: LIBRECAD -->
       <div id="pLC" class="hidden space-y-3">
-        <div class="font-bold text-emerald-400 text-sm border-b border-slate-700 pb-1.5">2. LibreCAD (2D DXF Drafting)</div>
-        <button id="launchLC" class="w-full py-2 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer">Launch Real LibreCAD ↗</button>
-        <div class="p-2.5 rounded bg-[#12161c] border border-slate-700 space-y-2">
+        <div class="font-bold text-emerald-300 text-sm border-b border-white/15 pb-1.5">2. LibreCAD (2D DXF Drafting)</div>
+        <button id="launchLC" class="w-full py-2 rounded-xl bg-emerald-500/35 hover:bg-emerald-500/50 border border-emerald-400/50 text-white font-bold cursor-pointer">Launch Real LibreCAD ↗</button>
+        <div class="p-2.5 rounded-xl bg-black/30 border border-white/10 space-y-2">
           <div class="font-semibold text-slate-200">3D → 2D Orthographic Projection</div>
-          <select id="projView" class="w-full bg-[#1b2029] border border-slate-600 rounded px-2 py-1 text-white">
+          <select id="projView" class="w-full bg-black/40 border border-white/20 rounded-lg px-2 py-1 text-white">
             <option value="top">Top View (XZ Plane)</option>
             <option value="front">Front View (XY Plane)</option>
             <option value="right">Right View (YZ Plane)</option>
           </select>
-          <button id="btnProjLC" class="w-full py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-semibold cursor-pointer">Project &amp; Open in LibreCAD</button>
-          <button id="btnProjSvg" class="w-full py-1.5 rounded bg-slate-700 hover:bg-slate-600 text-white font-semibold cursor-pointer">Save Projection as 1:1 .SVG</button>
+          <button id="btnProjLC" class="w-full py-1.5 rounded-xl bg-indigo-500/35 hover:bg-indigo-500/50 border border-indigo-400/50 text-white font-semibold cursor-pointer">Project &amp; Open in LibreCAD</button>
+          <button id="btnProjSvg" class="w-full py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white font-semibold cursor-pointer">Save Projection as 1:1 .SVG</button>
         </div>
-        <div class="p-2.5 rounded bg-[#12161c] border border-slate-700 space-y-2">
+        <div class="p-2.5 rounded-xl bg-black/30 border border-white/10 space-y-2">
           <div class="font-semibold text-amber-300">Image → LibreCAD / SVG</div>
           <p class="text-[11px] text-slate-400">Trace any PNG/JPG logo or sketch into clean vectors and open straight in LibreCAD or export 1:1 mm SVG.</p>
-          <button id="btnLCImg" class="w-full py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-white font-semibold cursor-pointer">Choose Image to Trace</button>
+          <button id="btnLCImg" class="w-full py-1.5 rounded-xl bg-amber-500/35 hover:bg-amber-500/50 border border-amber-400/50 text-white font-semibold cursor-pointer">Choose Image to Trace</button>
         </div>
       </div>
 
       <!-- PANEL 3: ORCASLICER -->
       <div id="pOR" class="hidden space-y-3">
-        <div class="font-bold text-teal-400 text-sm border-b border-slate-700 pb-1.5">3. OrcaSlicer (FDM 3D Printing)</div>
-        <button id="launchOR" class="w-full py-2 rounded bg-teal-600 hover:bg-teal-500 text-white font-bold cursor-pointer">Launch Real OrcaSlicer ↗</button>
-        <div class="p-2.5 rounded bg-[#12161c] border border-slate-700 space-y-2">
+        <div class="font-bold text-teal-300 text-sm border-b border-white/15 pb-1.5">3. OrcaSlicer (FDM 3D Printing)</div>
+        <button id="launchOR" class="w-full py-2 rounded-xl bg-teal-500/35 hover:bg-teal-500/50 border border-teal-400/50 text-white font-bold cursor-pointer">Launch Real OrcaSlicer ↗</button>
+        <div class="p-2.5 rounded-xl bg-black/30 border border-white/10 space-y-2">
           <div class="font-semibold text-slate-200">Direct Part Handoff</div>
           <p class="text-[11px] text-slate-400">Exports your current 3D model (with any parametric X/Y/Z scaling applied) into your shared workspace and opens it directly on OrcaSlicer's build plate.</p>
-          <button id="btnSendOR2" class="w-full py-2 rounded bg-orange-600 hover:bg-orange-500 text-white font-bold cursor-pointer">Export Scaled .STL → OrcaSlicer</button>
-          <button id="btnSaveStl" class="w-full py-1.5 rounded bg-slate-700 hover:bg-slate-600 text-white font-semibold cursor-pointer">Save .STL to Disk</button>
+          <button id="btnSendOR2" class="w-full py-2 rounded-xl bg-orange-500/35 hover:bg-orange-500/50 border border-orange-400/50 text-white font-bold cursor-pointer">Export Scaled .STL → OrcaSlicer</button>
+          <button id="btnSaveStl" class="w-full py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white font-semibold cursor-pointer">Save .STL to Disk</button>
         </div>
       </div>
     </aside>
@@ -146,12 +161,12 @@
   const c3d = document.getElementById('c3d');
   const renderer = new THREE.WebGLRenderer({ canvas: c3d, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  const scene = new THREE.Scene(); scene.background = new THREE.Color(0x12161d);
+  const scene = new THREE.Scene(); scene.background = new THREE.Color(0x0d121d);
   const camera = new THREE.PerspectiveCamera(40, 1, 0.5, 4000);
   scene.add(new THREE.AmbientLight(0xffffff, 0.7));
   const d1 = new THREE.DirectionalLight(0xffffff, 0.85); d1.position.set(80, 140, 100); scene.add(d1);
   const d2 = new THREE.DirectionalLight(0x93c5fd, 0.35); d2.position.set(-90, -40, -90); scene.add(d2);
-  scene.add(new THREE.GridHelper(220, 22, 0x475569, 0x242c3a));
+  scene.add(new THREE.GridHelper(220, 22, 0x475569, 0x1e293b));
   const grp = new THREE.Group(); scene.add(grp);
 
   const cam = { t: new THREE.Vector3(), r: 160, th: Math.PI / 4, ph: Math.PI / 3, drag: false, lx: 0, ly: 0 };
@@ -172,26 +187,6 @@
   const postNative = obj => { if (window.chrome && window.chrome.webview) { window.chrome.webview.postMessage(JSON.stringify(obj)); return true; } return false; };
   const dl = (txt, fn, mime) => { if (postNative({ type: 'saveFile', filename: fn, content: txt })) return; const u = URL.createObjectURL(new Blob([txt], { type: mime })), a = document.createElement('a'); a.href = u; a.download = fn; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 1000); };
 
-  // Listen for native engine status from C# host
-  if (window.chrome && window.chrome.webview) {
-    window.chrome.webview.addEventListener('message', ev => {
-      try {
-        const d = JSON.parse(ev.data);
-        if (d.type === 'engineStatus') {
-          const setBadge = (id, name, path) => {
-            const ok = !!path;
-            document.getElementById(id).innerHTML = `<span class="w-2 h-2 rounded-full ${ok ? 'bg-emerald-400' : 'bg-amber-400'}"></span><b>${name}:</b> ${ok ? 'Ready' : (name === 'SolidCraft' ? 'Web Fallback' : 'Not Installed')}`;
-          };
-          setBadge('stSC', 'SolidCraft', d.engines.SolidCraft);
-          setBadge('stLC', 'LibreCAD', d.engines.LibreCAD);
-          setBadge('stOR', 'OrcaSlicer', d.engines.OrcaSlicer);
-        }
-      } catch {}
-    });
-    postNative({ type: 'getStatus' });
-  }
-
-  // Tabs: SolidCraft -> LibreCAD -> Slicer
   const setTab = k => {
     [['tSC', 'pSC', 'sc'], ['tLC', 'pLC', 'lc'], ['tOR', 'pOR', 'or']].forEach(([b, p, key]) => {
       document.getElementById(b).className = `tab-btn ${key === k ? 'tab-on' : 'tab-off'}`;
@@ -202,8 +197,20 @@
   document.getElementById('tLC').onclick = () => setTab('lc');
   document.getElementById('tOR').onclick = () => setTab('or');
 
-  // Active 3D Model State & STEP/STL Parser
   let model = null;
+  const syncModelSummaryToHost = (meta, feats) => {
+    if (!model) return;
+    postNative({
+      type: 'modelSummary',
+      name: model.name,
+      meta: meta || `${model.w} × ${model.h} × ${model.d} mm`,
+      x: +document.getElementById('sX').value || model.w,
+      y: +document.getElementById('sY').value || model.h,
+      z: +document.getElementById('sZ').value || model.d,
+      feats: feats || []
+    });
+  };
+
   function loadSTEP(txt, name) {
     const clean = txt.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\r?\n/g, ' ');
     const re = /#(\d+)\s*=\s*([A-Z0-9_]+)\s*\(([^;]*?)\)\s*;/g;
@@ -244,10 +251,13 @@
     document.getElementById('emptyHint').classList.add('hidden');
     document.getElementById('stepDims').classList.remove('hidden');
     document.getElementById('sX').value = w; document.getElementById('sY').value = h; document.getElementById('sZ').value = d;
-    document.getElementById('stepSummary').innerHTML = `<b class="text-sky-300">${name}</b><br>Size: ${w} × ${h} × ${d} mm<br>B-Rep: ${faces.length} faces (${planes.size} Planes, ${cyls.size} Cylinders, ${cones.size} Cones, ${ib.size} Inner Cutouts)`;
+    const meta = `${w} × ${h} × ${d} mm · ${faces.length} B-Rep faces (${planes.size} Planes, ${cyls.size} Cyl, ${cones.size} Cones)`;
+    document.getElementById('stepSummary').innerHTML = `<b class="text-sky-300">${name}</b><br>${meta}`;
     const cylRadii = [...new Set([...cyls.values()].map(c => (c.r * 2).toFixed(2)))].sort((a, b) => b - a);
-    document.getElementById('stepFeats').innerHTML = cylRadii.slice(0, 12).map(dia => `<div class="px-2 py-1 rounded bg-slate-800/80 text-slate-200">● Cylindrical Feature Ø${dia} mm</div>`).join('');
+    const feats = cylRadii.slice(0, 12).map(dia => `Cylindrical Feature Ø${dia} mm`);
+    document.getElementById('stepFeats').innerHTML = feats.map(f => `<div class="px-2 py-1 rounded bg-white/5 border border-white/10 text-slate-200">● ${f}</div>`).join('');
     renderModel();
+    syncModelSummaryToHost(meta, feats);
   }
 
   function loadSTL(txt, name) {
@@ -262,8 +272,11 @@
     document.getElementById('emptyHint').classList.add('hidden');
     document.getElementById('stepDims').classList.remove('hidden');
     document.getElementById('sX').value = w; document.getElementById('sY').value = h; document.getElementById('sZ').value = d;
-    document.getElementById('stepSummary').innerHTML = `<b class="text-sky-300">${name}</b><br>Size: ${w} × ${h} × ${d} mm (${pos.length / 9} triangles)`;
+    const meta = `${w} × ${h} × ${d} mm (${pos.length / 9} triangles)`;
+    document.getElementById('stepSummary').innerHTML = `<b class="text-sky-300">${name}</b><br>${meta}`;
+    document.getElementById('stepFeats').innerHTML = '';
     renderModel();
+    syncModelSummaryToHost(meta, []);
   }
 
   function renderModel() {
@@ -348,7 +361,63 @@
     px.stroke();
   }
 
-  // Wiring
+  const sendProjLC = (viewOverride) => {
+    const s = projectModelTo2D(viewOverride || document.getElementById('projView').value);
+    if (!s.length) { toast('Load a 3D STEP/STL first'); return; }
+    const dxf = segsToDXF(s);
+    if (!postNative({ type: 'launchEngine', engine: 'LibreCAD', filename: `${(model.name || 'part').replace(/\.[^.]+$/, '')}.dxf`, content: dxf })) dl(dxf, 'projection.dxf', 'application/dxf');
+    toast('Projected 3D → Opened in LibreCAD');
+  };
+  const saveProjSvg = (viewOverride) => {
+    const s = projectModelTo2D(viewOverride || document.getElementById('projView').value);
+    if (!s.length) { toast('Load a 3D STEP/STL first'); return; }
+    dl(segsToSVG(s), 'projection.svg', 'image/svg+xml');
+    toast('Saved 1:1 .SVG');
+  };
+  const sendOR = () => {
+    const stl = buildScaledSTL();
+    if (!stl) { toast('Load a 3D STEP/STL first'); return; }
+    const fn = `${(model.name || 'part').replace(/\.[^.]+$/, '')}.stl`;
+    if (!postNative({ type: 'launchEngine', engine: 'OrcaSlicer', filename: fn, content: stl })) dl(stl, fn, 'model/stl');
+    toast('Sent 3D Part → Opened in OrcaSlicer');
+  };
+
+  // Listen for messages from C# host (including forwarded sidebar actions!)
+  if (window.chrome && window.chrome.webview) {
+    window.chrome.webview.addEventListener('message', ev => {
+      try {
+        const d = JSON.parse(ev.data);
+        if (d.type === 'engineStatus') {
+          const setBadge = (id, name, path) => {
+            const ok = !!path;
+            document.getElementById(id).innerHTML = `<span class="w-2 h-2 rounded-full ${ok ? 'bg-emerald-400' : 'bg-amber-400'}"></span><b>${name}:</b> ${ok ? 'Ready' : 'Not Installed'}`;
+          };
+          setBadge('stSC', 'SolidCraft', d.engines.SolidCraft);
+          setBadge('stLC', 'LibreCAD', d.engines.LibreCAD);
+          setBadge('stOR', 'OrcaSlicer', d.engines.OrcaSlicer);
+        } else if (d.type === 'loadModelData') {
+          if (/\.stl$/i.test(d.filename)) loadSTL(d.content, d.filename); else loadSTEP(d.content, d.filename);
+        } else if (d.type === 'openImageData') {
+          const im = new Image(); im.onload = () => { trImg = im; document.getElementById('imgOverlay').classList.remove('hidden'); traceImg(); }; im.src = d.dataUrl;
+        } else if (d.type === 'showImageOverlay') {
+          document.getElementById('imgOverlay').classList.remove('hidden');
+        } else if (d.type === 'bridgeAction') {
+          if (d.action === 'projectToLC') sendProjLC(d.view);
+          else if (d.action === 'saveProjSvg') saveProjSvg(d.view);
+          else if (d.action === 'sendToOR') sendOR();
+          else if (d.action === 'saveStl') { const stl = buildScaledSTL(); if (stl) dl(stl, 'scaled_part.stl', 'model/stl'); }
+          else if (d.action === 'setScale' && model) {
+            if (d.x > 0) document.getElementById('sX').value = d.x;
+            if (d.y > 0) document.getElementById('sY').value = d.y;
+            if (d.z > 0) document.getElementById('sZ').value = d.z;
+            renderModel();
+          }
+        }
+      } catch {}
+    });
+    postNative({ type: 'getStatus' });
+  }
+
   ['sX', 'sY', 'sZ'].forEach(id => document.getElementById(id).addEventListener('input', renderModel));
   document.getElementById('btnOpenStep').onclick = () => document.getElementById('fModel').click();
   document.getElementById('fModel').onchange = e => {
@@ -368,18 +437,16 @@
   document.getElementById('btnTrToLC').onclick = () => { if (!trSegs.length) return; const dxf = segsToDXF(trSegs); if (!postNative({ type: 'launchEngine', engine: 'LibreCAD', filename: 'traced_image.dxf', content: dxf })) dl(dxf, 'traced_image.dxf', 'application/dxf'); toast('Opened traced DXF in LibreCAD'); };
   document.getElementById('btnTrSvg').onclick = () => { if (!trSegs.length) return; dl(segsToSVG(trSegs), 'traced_image.svg', 'image/svg+xml'); toast('Saved 1:1 .SVG'); };
 
-  document.getElementById('launchSC').onclick = () => { if (!postNative({ type: 'launchEngine', engine: 'SolidCraft', filename: model?.rawStep ? model.name : '', content: model?.rawStep || '' })) window.open('https://solidcraft.io/app', '_blank'); };
-  document.getElementById('launchLC').onclick = () => postNative({ type: 'launchEngine', engine: 'LibreCAD' }) || toast('Run in InfiniCAD desktop app to launch LibreCAD');
-  document.getElementById('launchOR').onclick = () => postNative({ type: 'launchEngine', engine: 'OrcaSlicer' }) || toast('Run in InfiniCAD desktop app to launch OrcaSlicer');
-  const sendProjLC = () => { const s = projectModelTo2D(document.getElementById('projView').value); if (!s.length) { toast('Load a 3D STEP/STL first'); return; } const dxf = segsToDXF(s); if (!postNative({ type: 'launchEngine', engine: 'LibreCAD', filename: `${(model.name || 'part').replace(/\.[^.]+$/, '')}.dxf`, content: dxf })) dl(dxf, 'projection.dxf', 'application/dxf'); toast('Projected 3D → Opened in LibreCAD'); };
-  document.getElementById('xferToLC').onclick = sendProjLC;
-  document.getElementById('btnProjLC').onclick = sendProjLC;
-  document.getElementById('btnProjSvg').onclick = () => { const s = projectModelTo2D(document.getElementById('projView').value); if (!s.length) { toast('Load a 3D STEP/STL first'); return; } dl(segsToSVG(s), 'projection.svg', 'image/svg+xml'); toast('Saved 1:1 .SVG'); };
-  const sendOR = () => { const stl = buildScaledSTL(); if (!stl) { toast('Load a 3D STEP/STL first'); return; } const fn = `${(model.name || 'part').replace(/\.[^.]+$/, '')}.stl`; if (!postNative({ type: 'launchEngine', engine: 'OrcaSlicer', filename: fn, content: stl })) dl(stl, fn, 'model/stl'); toast('Sent 3D Part → Opened in OrcaSlicer'); };
-  document.getElementById('xferToOR').onclick = sendOR;
-  document.getElementById('btnSendOR2').onclick = sendOR;
+  document.getElementById('launchSC').onclick = () => postNative({ type: 'launchEngine', engine: 'SolidCraft', filename: model?.rawStep ? model.name : '', content: model?.rawStep || '' });
+  document.getElementById('launchLC').onclick = () => postNative({ type: 'launchEngine', engine: 'LibreCAD' });
+  document.getElementById('launchOR').onclick = () => postNative({ type: 'launchEngine', engine: 'OrcaSlicer' });
+  document.getElementById('xferToLC').onclick = () => sendProjLC();
+  document.getElementById('btnProjLC').onclick = () => sendProjLC();
+  document.getElementById('btnProjSvg').onclick = () => saveProjSvg();
+  document.getElementById('xferToOR').onclick = () => sendOR();
+  document.getElementById('btnSendOR2').onclick = () => sendOR();
   document.getElementById('btnSaveStl').onclick = () => { const stl = buildScaledSTL(); if (stl) dl(stl, 'scaled_part.stl', 'model/stl'); };
-  document.getElementById('btnInstallEng').onclick = () => postNative({ type: 'installEngines' }) || toast('Run in InfiniCAD Windows app to auto-install engines');
+  document.getElementById('btnInstallEng').onclick = () => postNative({ type: 'installEngines' });
   document.getElementById('btnRefresh').onclick = () => postNative({ type: 'getStatus' });
   document.getElementById('btnWsFolder').onclick = () => postNative({ type: 'openWorkspace' });
 
