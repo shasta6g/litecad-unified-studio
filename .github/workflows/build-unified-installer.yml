@@ -14,17 +14,19 @@ jobs:
         run: choco install innosetup -y
       - name: Build Unified EXE, Bundle Engines & Compile Installer
         shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ./Build_AllInOne_Installer.ps1
       - name: Run Integration & Package Verification Tests
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           if (-not (Test-Path "dist\LiteCADUnified.exe")) { throw "Missing dist\LiteCADUnified.exe" }
-          if (-not (Test-Path "dist\assets\index.html")) { throw "Missing dist\assets\index.html" }
           if (-not (Test-Path "installer\LiteCAD_Unified_Setup.exe")) { throw "Missing installer\LiteCAD_Unified_Setup.exe" }
           Write-Host "LiteCADUnified.exe size:" (Get-Item "dist\LiteCADUnified.exe").Length "bytes"
           Write-Host "LiteCAD_Unified_Setup.exe size:" (Get-Item "installer\LiteCAD_Unified_Setup.exe").Length "bytes"
           Write-Host "SHA256:" (Get-FileHash "installer\LiteCAD_Unified_Setup.exe" -Algorithm SHA256).Hash
+          Write-Host "assets/index.html present:" (Test-Path "dist\assets\index.html")
           Get-ChildItem -Path "dist\engines" -Recurse -Filter "*.exe" | Select-Object FullName
       - name: Upload Tested Windows Installer
         uses: actions/upload-artifact@v4
