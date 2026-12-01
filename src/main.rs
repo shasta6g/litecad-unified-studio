@@ -647,7 +647,7 @@ fn main() {
     let _ = fs::create_dir_all(&wv_notes_data);
     let mut notes_ctx = WebContext::new(Some(wv_notes_data));
     let notes_path = resolve_asset(&app_dir, "notes.html");
-    let notes_url = format!("file:///{}", notes_path.to_string_lossy().replace('\', "/"));
+    let notes_url = format!("file:///{}", notes_path.to_string_lossy().replace('\\', "/"));
     let notes_proxy = proxy.clone();
     let notes_webview = WebViewBuilder::with_web_context(&mut notes_ctx)
         .with_url(&notes_url)
