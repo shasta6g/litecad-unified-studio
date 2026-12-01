@@ -36,6 +36,7 @@ const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
 #[derive(Debug, Clone)]
 enum UserEvent {
     Ipc(String),
+    NotesIpc(String),
     SyncDocked(bool),
 }
 
@@ -67,6 +68,8 @@ struct AppState {
     local_engines_dir: PathBuf,
     settings_file: PathBuf,
     bom_file: PathBuf,
+    notes_file: PathBuf,
+    notes_visible: bool,
     active_tab: String,
     sidebar_collapsed: bool,
     sc_renderer: String,
@@ -90,6 +93,7 @@ impl AppState {
         let local_engines_dir = PathBuf::from(&local_app).join("InfiniCAD").join("engines");
         let settings_file = PathBuf::from(&local_app).join("InfiniCAD").join("settings.json");
         let bom_file = workspace_dir.join("InfiniCAD_BOM.csv");
+        let notes_file = workspace_dir.join("sticky_notes.json");
 
         let _ = fs::create_dir_all(&workspace_dir);
         let _ = fs::create_dir_all(&local_engines_dir);
@@ -117,6 +121,8 @@ impl AppState {
             local_engines_dir,
             settings_file,
             bom_file,
+            notes_file,
+            notes_visible: false,
             active_tab: "SolidCraft".to_string(),
             sidebar_collapsed: false,
             sc_renderer,
@@ -573,6 +579,12 @@ fn send_js(webview: &wry::WebView, json_str: &str) {
     let _ = webview.evaluate_script(&script);
 }
 
+fn send_notes_js(webview: &wry::WebView, json_str: &str) {
+    let escaped = serde_json::to_string(json_str).unwrap_or_else(|_| "\"{}\"".into());
+    let script = format!("window.__onNotesMessage && window.__onNotesMessage(JSON.parse({}));", escaped);
+    let _ = webview.evaluate_script(&script);
+}
+
 fn main() {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy: EventLoopProxy<UserEvent> = event_loop.create_proxy();
@@ -613,6 +625,38 @@ fn main() {
         .build(&window)
         .expect("Failed to initialize WebView2 shell");
 
+    // Always-on-top floating Sticky Notes overlay window (sits ABOVE SolidCraft, CADCraft, OrcaSlicer, GridCraft & Bridge!)
+    let notes_window = WindowBuilder::new()
+        .with_title("InfiniCAD Sticky Notes")
+        .with_inner_size(LogicalSize::new(340.0, 440.0))
+        .with_decorations(false)
+        .with_always_on_top(true)
+        .with_visible(false)
+        .build(&event_loop)
+        .expect("Failed to create Sticky Notes window");
+
+    let notes_hwnd = notes_window.hwnd() as HWND;
+    unsafe {
+        let mut ex = GetWindowLongPtrW(notes_hwnd, GWL_EXSTYLE);
+        ex = (ex & !(WS_EX_APPWINDOW as isize)) | (WS_EX_TOOLWINDOW as isize);
+        SetWindowLongPtrW(notes_hwnd, GWL_EXSTYLE, ex);
+        SetWindowLongPtrW(notes_hwnd, GWLP_HWNDPARENT, main_hwnd as isize);
+    }
+
+    let wv_notes_data = PathBuf::from(&local_app).join("InfiniCAD").join("WebView2_Notes");
+    let _ = fs::create_dir_all(&wv_notes_data);
+    let mut notes_ctx = WebContext::new(Some(wv_notes_data));
+    let notes_path = resolve_asset(&app_dir, "notes.html");
+    let notes_url = format!("file:///{}", notes_path.to_string_lossy().replace('\', "/"));
+    let notes_proxy = proxy.clone();
+    let notes_webview = WebViewBuilder::with_web_context(&mut notes_ctx)
+        .with_url(&notes_url)
+        .with_ipc_handler(move |req| {
+            let _ = notes_proxy.send_event(UserEvent::NotesIpc(req.body().to_string()));
+        })
+        .build(&notes_window)
+        .expect("Failed to initialize Sticky Notes WebView");
+
     // Background 50ms sync ticker for smooth docked window tracking
     let tick_proxy = proxy.clone();
     std::thread::spawn(move || loop {
@@ -627,7 +671,12 @@ fn main() {
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+            Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } => {
+                if window_id == notes_window.id() {
+                    if let Ok(mut st) = state.lock() { st.notes_visible = false; }
+                    notes_window.set_visible(false);
+                    return;
+                }
                 if let Ok(mut st) = state.lock() {
                     st.kill_all_engines();
                 }
@@ -731,6 +780,15 @@ fn main() {
                             send_js(&webview, &s);
                         }
                     }
+                    "toggleNotes" => {
+                        if let Ok(mut st) = state.lock() {
+                            st.notes_visible = !st.notes_visible;
+                            notes_window.set_visible(st.notes_visible);
+                            if st.notes_visible {
+                                notes_window.set_focus();
+                            }
+                        }
+                    }
                     "openWorkspace" => {
                         if let Ok(st) = state.lock() {
                             let _ = Command::new("explorer.exe").arg(&st.workspace_dir).spawn();
@@ -803,6 +861,41 @@ fn main() {
                             let s = st.status_json();
                             send_js(&webview, &s);
                         }
+                    }
+                    _ => {}
+                }
+            }
+            Event::UserEvent(UserEvent::NotesIpc(raw)) => {
+                let Ok(v) = serde_json::from_str::<Value>(&raw) else { return; };
+                let msg_type = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
+                match msg_type {
+                    "notesReady" => {
+                        if let Ok(st) = state.lock() {
+                            let notes_val: Value = fs::read_to_string(&st.notes_file)
+                                .ok()
+                                .and_then(|t| serde_json::from_str(&t).ok())
+                                .unwrap_or_else(|| json!([]));
+                            let payload = json!({"type": "notesLoaded", "notes": notes_val}).to_string();
+                            send_notes_js(&notes_webview, &payload);
+                        }
+                    }
+                    "saveNotes" => {
+                        if let (Ok(st), Some(arr)) = (state.lock(), v.get("notes")) {
+                            if let Ok(txt) = serde_json::to_string_pretty(arr) {
+                                let _ = fs::write(&st.notes_file, txt);
+                            }
+                        }
+                    }
+                    "dragNotes" => {
+                        let _ = notes_window.drag_window();
+                    }
+                    "setNotesPinned" => {
+                        let pinned = v.get("pinned").and_then(|p| p.as_bool()).unwrap_or(true);
+                        notes_window.set_always_on_top(pinned);
+                    }
+                    "hideNotes" => {
+                        if let Ok(mut st) = state.lock() { st.notes_visible = false; }
+                        notes_window.set_visible(false);
                     }
                     _ => {}
                 }

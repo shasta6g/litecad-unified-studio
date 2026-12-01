@@ -141,7 +141,10 @@
       <button class="tab" data-tab="GridCraft" onclick="switchTab('GridCraft')"><span class="dot" style="background:#fbbf24;"></span>4. GridCraft (BOM)</button>
       <button class="tab" data-tab="Bridge & Converters" onclick="switchTab('Bridge & Converters')"><span class="dot" style="background:#818cf8;"></span>5. Bridge</button>
     </nav>
-    <div style="font-size:11px; color:#94a3b8;" id="bomPill">BOM: 0 parts</div>
+    <div style="display:flex; align-items:center; gap:8px;">
+      <button class="tab" style="background:rgba(245,158,11,0.22); border-color:rgba(251,191,36,0.45); color:#fde68a; padding:5px 11px;" onclick="ipcSend({type:'toggleNotes'})">📌 Sticky Notes</button>
+      <div style="font-size:11px; color:#94a3b8;" id="bomPill">BOM: 0 parts</div>
+    </div>
   </header>
 
   <!-- MAIN AREA: DOCKED NATIVE VIEWPORT / BRIDGE + COLLAPSIBLE SIDEBAR -->

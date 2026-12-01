@@ -46,7 +46,7 @@ jobs:
           # 2. Silent All-in-One Install & 4-Engine Verification
           $testDir = "C:\InfiniCAD_VMTest"
           Start-Process "installer\InfiniCAD_Setup.exe" -ArgumentList "/VERYSILENT /NORESTART /DIR=`"$testDir`"" -Wait
-          foreach ($f in @("InfiniCAD.exe", "unins000.exe", "Uninstall_InfiniCAD.ps1", "assets\shell.html", "assets\logo.png", "assets\infinicad.ico")) {
+          foreach ($f in @("InfiniCAD.exe", "unins000.exe", "Uninstall_InfiniCAD.ps1", "assets\shell.html", "assets\notes.html", "assets\logo.png", "assets\infinicad.ico")) {
               if (-not (Test-Path "$testDir\$f")) { throw "Install missing $f" }
           }
           $sc = Get-ChildItem "$testDir\engines\solidcraft" -Recurse -Filter "solidcraft.exe" | Where-Object { $_.Name -notmatch "cli" } | Select-Object -First 1
