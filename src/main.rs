@@ -29,7 +29,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 const TOP_BAR_H: i32 = 46;
-const SIDEBAR_EXPANDED_W: i32 = 316;
+const SIDEBAR_EXPANDED_W: i32 = 324;
 const SIDEBAR_COLLAPSED_W: i32 = 42;
 const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
 
@@ -59,21 +59,78 @@ impl Default for DockSlot {
 #[derive(Serialize, Deserialize, Default)]
 struct Settings {
     sc_renderer: Option<String>,
+    active_project: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct LedgerEntry {
+    name: String,
+    rel_path: String,
+    kind: String,
+    engine: String,
+    size_bytes: u64,
+    updated_ts: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct ProjectLedger {
+    project_name: String,
+    created_ts: u64,
+    updated_ts: u64,
+    bom_file: String,
+    notes_file: String,
+    files: Vec<LedgerEntry>,
 }
 
 struct AppState {
     main_hwnd: HWND,
     app_dir: PathBuf,
-    workspace_dir: PathBuf,
+    projects_root: PathBuf,
+    active_project: String,
     local_engines_dir: PathBuf,
     settings_file: PathBuf,
-    bom_file: PathBuf,
-    notes_file: PathBuf,
     notes_visible: bool,
     active_tab: String,
     sidebar_collapsed: bool,
     sc_renderer: String,
     docked: HashMap<String, DockSlot>,
+}
+
+fn now_ts() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn sanitize_project_name(raw: &str) -> String {
+    let cleaned: String = raw
+        .trim()
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' || c == ' ' { c } else { '_' })
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        "Default_Project".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn classify_file(path: &Path) -> (&'static str, &'static str) {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    match ext.as_str() {
+        "step" | "stp" | "sc" | "solidcraft" => ("3D CAD", "SolidCraft"),
+        "dxf" | "dwg" | "svg" => ("2D Drawing", "CADCraft"),
+        "stl" | "3mf" | "obj" | "gcode" => ("3D Print", "OrcaSlicer"),
+        "csv" | "xlsx" | "ods" => ("BOM Sheet", "GridCraft"),
+        "png" | "jpg" | "jpeg" | "bmp" | "webp" => ("Image", "Bridge & Converters"),
+        _ => ("File", "Explorer"),
+    }
 }
 
 impl AppState {
@@ -86,24 +143,29 @@ impl AppState {
         let user_profile = std::env::var("USERPROFILE").unwrap_or_else(|_| ".".into());
         let local_app = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into());
 
-        let workspace_dir = PathBuf::from(&user_profile)
+        let projects_root = PathBuf::from(&user_profile)
             .join("Documents")
             .join("InfiniCAD")
-            .join("Workspace");
+            .join("Projects");
         let local_engines_dir = PathBuf::from(&local_app).join("InfiniCAD").join("engines");
         let settings_file = PathBuf::from(&local_app).join("InfiniCAD").join("settings.json");
-        let bom_file = workspace_dir.join("InfiniCAD_BOM.csv");
-        let notes_file = workspace_dir.join("sticky_notes.json");
 
-        let _ = fs::create_dir_all(&workspace_dir);
+        let _ = fs::create_dir_all(&projects_root);
         let _ = fs::create_dir_all(&local_engines_dir);
 
         let mut sc_renderer = "cpu".to_string();
+        let mut active_project = "Default_Project".to_string();
         if let Ok(txt) = fs::read_to_string(&settings_file) {
             if let Ok(s) = serde_json::from_str::<Settings>(&txt) {
                 if let Some(r) = s.sc_renderer {
                     if matches!(r.as_str(), "cpu" | "vulkan" | "dx12") {
                         sc_renderer = r;
+                    }
+                }
+                if let Some(p) = s.active_project {
+                    let clean = sanitize_project_name(&p);
+                    if !clean.is_empty() {
+                        active_project = clean;
                     }
                 }
             }
@@ -117,19 +179,130 @@ impl AppState {
         let state = Self {
             main_hwnd,
             app_dir,
-            workspace_dir,
+            projects_root,
+            active_project,
             local_engines_dir,
             settings_file,
-            bom_file,
-            notes_file,
             notes_visible: false,
             active_tab: "SolidCraft".to_string(),
             sidebar_collapsed: false,
             sc_renderer,
             docked,
         };
-        state.ensure_bom_exists();
+        state.ensure_project_ready(&state.active_project);
         state
+    }
+
+    fn project_dir(&self) -> PathBuf {
+        self.projects_root.join(&self.active_project)
+    }
+
+    fn ledger_file(&self) -> PathBuf {
+        self.project_dir().join("infinicad_project.json")
+    }
+
+    fn bom_file(&self) -> PathBuf {
+        self.project_dir().join("BOM.csv")
+    }
+
+    fn notes_file(&self) -> PathBuf {
+        self.project_dir().join("sticky_notes.json")
+    }
+
+    fn ensure_project_ready(&self, project_name: &str) {
+        let dir = self.projects_root.join(project_name);
+        let _ = fs::create_dir_all(dir.join("3d"));
+        let _ = fs::create_dir_all(dir.join("2d"));
+        let _ = fs::create_dir_all(dir.join("slicer"));
+        let bom = dir.join("BOM.csv");
+        if !bom.exists() {
+            let header = "Part Name,Category,Dimensions (mm),Features / Faces,Qty,Material,Unit Cost ($),Total ($),Supplier / Notes,Last Updated\n";
+            let _ = fs::write(&bom, header);
+        }
+        let notes = dir.join("sticky_notes.json");
+        if !notes.exists() {
+            let _ = fs::write(&notes, "[]");
+        }
+        let _ = self.refresh_ledger();
+    }
+
+    fn list_projects(&self) -> Vec<String> {
+        let mut list = Vec::new();
+        if let Ok(entries) = fs::read_dir(&self.projects_root) {
+            for e in entries.flatten() {
+                if e.path().is_dir() {
+                    if let Some(name) = e.file_name().to_str() {
+                        list.push(name.to_string());
+                    }
+                }
+            }
+        }
+        if !list.contains(&self.active_project) {
+            list.push(self.active_project.clone());
+        }
+        list.sort();
+        list
+    }
+
+    fn refresh_ledger(&self) -> ProjectLedger {
+        let dir = self.project_dir();
+        let ledger_path = self.ledger_file();
+        let created_ts = fs::read_to_string(&ledger_path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<ProjectLedger>(&t).ok())
+            .map(|l| l.created_ts)
+            .unwrap_or_else(now_ts);
+
+        let mut files = Vec::new();
+        collect_project_files(&dir, &dir, &mut files);
+        files.sort_by(|a, b| a.rel_path.to_lowercase().cmp(&b.rel_path.to_lowercase()));
+
+        let ledger = ProjectLedger {
+            project_name: self.active_project.clone(),
+            created_ts,
+            updated_ts: now_ts(),
+            bom_file: "BOM.csv".to_string(),
+            notes_file: "sticky_notes.json".to_string(),
+            files,
+        };
+        if let Ok(txt) = serde_json::to_string_pretty(&ledger) {
+            let _ = fs::write(&ledger_path, txt);
+        }
+        ledger
+    }
+
+    fn import_file_into_project(&self, src: &Path) -> Option<PathBuf> {
+        let fname = src.file_name()?.to_str()?;
+        let (kind, _) = classify_file(src);
+        let sub = match kind {
+            "3D CAD" => "3d",
+            "2D Drawing" => "2d",
+            "3D Print" => "slicer",
+            _ => "",
+        };
+        let dest_dir = if sub.is_empty() { self.project_dir() } else { self.project_dir().join(sub) };
+        let _ = fs::create_dir_all(&dest_dir);
+        let dest = dest_dir.join(fname);
+        if src != dest {
+            fs::copy(src, &dest).ok()?;
+        }
+        let _ = self.refresh_ledger();
+        Some(dest)
+    }
+
+    fn save_output_to_project(&self, engine: &str, filename: &str, content: &str) -> PathBuf {
+        let sub = match engine {
+            "SolidCraft" => "3d",
+            "CADCraft" => "2d",
+            "OrcaSlicer" => "slicer",
+            _ => "",
+        };
+        let dest_dir = if sub.is_empty() { self.project_dir() } else { self.project_dir().join(sub) };
+        let _ = fs::create_dir_all(&dest_dir);
+        let dest = dest_dir.join(filename);
+        let _ = fs::write(&dest, content);
+        let _ = self.refresh_ledger();
+        dest
     }
 
     fn save_settings(&self) {
@@ -138,32 +311,23 @@ impl AppState {
         }
         let s = Settings {
             sc_renderer: Some(self.sc_renderer.clone()),
+            active_project: Some(self.active_project.clone()),
         };
         if let Ok(txt) = serde_json::to_string_pretty(&s) {
             let _ = fs::write(&self.settings_file, txt);
         }
     }
 
-    fn ensure_bom_exists(&self) {
-        if !self.bom_file.exists() {
-            let header = "Part Name,Category,Dimensions (mm),Features / Faces,Qty,Material,Unit Cost ($),Total ($),Supplier / Notes,Last Updated\n";
-            let _ = fs::write(&self.bom_file, header);
-        }
-    }
-
     fn upsert_bom_item(&self, name: &str, category: &str, dims: &str, feats: &str) -> usize {
-        self.ensure_bom_exists();
-        let existing = fs::read_to_string(&self.bom_file).unwrap_or_default();
+        self.ensure_project_ready(&self.active_project);
+        let bom_path = self.bom_file();
+        let existing = fs::read_to_string(&bom_path).unwrap_or_default();
         let mut lines: Vec<String> = existing.lines().map(|l| l.to_string()).collect();
         if lines.is_empty() {
             lines.push("Part Name,Category,Dimensions (mm),Features / Faces,Qty,Material,Unit Cost ($),Total ($),Supplier / Notes,Last Updated".into());
         }
 
-        let now_secs = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        let stamp = format!("t-{}", now_secs);
+        let stamp = format!("t-{}", now_ts());
         let esc = |s: &str| {
             if s.contains(',') || s.contains('"') {
                 format!("\"{}\"", s.replace('"', "\"\""))
@@ -177,7 +341,6 @@ impl AppState {
             let cols = parse_csv_line(&lines[idx]);
             if let Some(first) = cols.first() {
                 if first.eq_ignore_ascii_case(name) {
-                    // Preserve user's manual edits to Qty, Material, Unit Cost, Total, Supplier/Notes!
                     let qty = cols.get(4).cloned().unwrap_or_else(|| "1".into());
                     let mat = cols.get(5).cloned().unwrap_or_else(|| "PLA / Aluminum".into());
                     let cost = cols.get(6).cloned().unwrap_or_else(|| "0.00".into());
@@ -202,12 +365,13 @@ impl AppState {
             ));
         }
 
-        let _ = fs::write(&self.bom_file, lines.join("\n") + "\n");
+        let _ = fs::write(&bom_path, lines.join("\n") + "\n");
+        let _ = self.refresh_ledger();
         lines.len().saturating_sub(1)
     }
 
     fn count_bom_rows(&self) -> usize {
-        fs::read_to_string(&self.bom_file)
+        fs::read_to_string(self.bom_file())
             .map(|t| t.lines().count().saturating_sub(1))
             .unwrap_or(0)
     }
@@ -286,7 +450,6 @@ impl AppState {
         };
 
         unsafe {
-            // Re-discover window if process is alive and previous handle was a splash screen
             if (slot.hwnd.is_null() || IsWindow(slot.hwnd) == 0) && slot.child.is_some() {
                 if let Some(child) = slot.child.as_mut() {
                     if let Ok(None) = child.try_wait() {
@@ -328,13 +491,12 @@ impl AppState {
             return;
         };
         let target_arg = if engine == "GridCraft" && file_arg.is_none() {
-            self.ensure_bom_exists();
-            Some(self.bom_file.clone())
+            self.ensure_project_ready(&self.active_project);
+            Some(self.bom_file())
         } else {
             file_arg
         };
 
-        // If already running without a new file arg, just show & sync
         if target_arg.is_none() {
             if let Some(slot) = self.docked.get(engine) {
                 if !slot.hwnd.is_null() && unsafe { IsWindow(slot.hwnd) != 0 } {
@@ -346,7 +508,6 @@ impl AppState {
             }
         }
 
-        // If reloading GridCraft with updated BOM, cleanly restart it so it reads fresh CSV
         if engine == "GridCraft" {
             if let Some(slot) = self.docked.get_mut("GridCraft") {
                 if let Some(mut c) = slot.child.take() {
@@ -386,7 +547,6 @@ impl AppState {
                 _ => {}
             }
         }
-        // Start without flashing a console window
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
 
@@ -396,7 +556,6 @@ impl AppState {
             let main_hwnd = self.main_hwnd;
             let vp = self.compute_viewport_screen_rect();
 
-            // Tight 15ms capture loop so window is stripped, owned, and seated inside InfiniCAD immediately
             let mut found = std::ptr::null_mut();
             let start = Instant::now();
             while start.elapsed() < Duration::from_secs(12) {
@@ -443,10 +602,13 @@ impl AppState {
     }
 
     fn status_json(&self) -> String {
+        let ledger = self.refresh_ledger();
         json!({
             "type": "engineStatus",
-            "workspace": self.workspace_dir.to_string_lossy(),
-            "bomPath": self.bom_file.to_string_lossy(),
+            "projectDir": self.project_dir().to_string_lossy(),
+            "activeProject": self.active_project,
+            "projects": self.list_projects(),
+            "ledger": ledger,
             "bomRows": self.count_bom_rows(),
             "scRenderer": self.sc_renderer,
             "activeTab": self.active_tab,
@@ -459,6 +621,37 @@ impl AppState {
             }
         })
         .to_string()
+    }
+}
+
+fn collect_project_files(root: &Path, dir: &Path, out: &mut Vec<LedgerEntry>) {
+    let Ok(entries) = fs::read_dir(dir) else { return; };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            collect_project_files(root, &p, out);
+        } else if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+            if name == "infinicad_project.json" || name == "sticky_notes.json" {
+                continue;
+            }
+            let rel = p.strip_prefix(root).unwrap_or(&p).to_string_lossy().replace('\\', "/");
+            let (kind, engine) = classify_file(&p);
+            let meta = fs::metadata(&p).ok();
+            let size_bytes = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+            let updated_ts = meta
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            out.push(LedgerEntry {
+                name: name.to_string(),
+                rel_path: rel,
+                kind: kind.to_string(),
+                engine: engine.to_string(),
+                size_bytes,
+                updated_ts,
+            });
+        }
     }
 }
 
@@ -585,6 +778,15 @@ fn send_notes_js(webview: &wry::WebView, json_str: &str) {
     let _ = webview.evaluate_script(&script);
 }
 
+fn push_project_notes(st: &AppState, notes_webview: &wry::WebView) {
+    let notes_val: Value = fs::read_to_string(st.notes_file())
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_else(|| json!([]));
+    let payload = json!({"type": "notesLoaded", "notes": notes_val}).to_string();
+    send_notes_js(notes_webview, &payload);
+}
+
 fn main() {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy: EventLoopProxy<UserEvent> = event_loop.create_proxy();
@@ -625,7 +827,6 @@ fn main() {
         .build(&window)
         .expect("Failed to initialize WebView2 shell");
 
-    // Always-on-top floating Sticky Notes overlay window (sits ABOVE SolidCraft, CADCraft, OrcaSlicer, GridCraft & Bridge!)
     let notes_window = WindowBuilder::new()
         .with_title("InfiniCAD Sticky Notes")
         .with_inner_size(LogicalSize::new(340.0, 440.0))
@@ -657,7 +858,6 @@ fn main() {
         .build(&notes_window)
         .expect("Failed to initialize Sticky Notes WebView");
 
-    // Background 50ms sync ticker for smooth docked window tracking
     let tick_proxy = proxy.clone();
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_millis(50));
@@ -712,6 +912,57 @@ fn main() {
                             send_js(&webview, &s);
                         }
                     }
+                    "switchProject" | "createProject" => {
+                        let raw_name = v.get("name").and_then(|x| x.as_str()).unwrap_or("Default_Project");
+                        let clean = sanitize_project_name(raw_name);
+                        if let Ok(mut st) = state.lock() {
+                            st.active_project = clean.clone();
+                            st.ensure_project_ready(&clean);
+                            st.save_settings();
+                            push_project_notes(&st, &notes_webview);
+                            let s = st.status_json();
+                            send_js(&webview, &s);
+                            let toast = json!({"type": "toast", "msg": format!("Active project: {} (ledger, BOM & notes synced)", clean)}).to_string();
+                            send_js(&webview, &toast);
+                        }
+                    }
+                    "importToProject" => {
+                        if let Ok(st) = state.lock() { st.hide_all_except(""); }
+                        if let Some(paths) = rfd::FileDialog::new()
+                            .set_title("Import CAD, Drawing, Slicer, or Reference Files into Project")
+                            .pick_files()
+                        {
+                            if let Ok(st) = state.lock() {
+                                let mut count = 0;
+                                for p in paths {
+                                    if st.import_file_into_project(&p).is_some() {
+                                        count += 1;
+                                    }
+                                }
+                                let s = st.status_json();
+                                send_js(&webview, &s);
+                                let toast = json!({"type": "toast", "msg": format!("Imported {} file(s) into project ledger", count)}).to_string();
+                                send_js(&webview, &toast);
+                            }
+                        }
+                        if let Ok(mut st) = state.lock() { st.sync_active_docked(true); }
+                    }
+                    "openLedgerFile" => {
+                        let rel = v.get("relPath").and_then(|x| x.as_str()).unwrap_or("");
+                        if let Ok(mut st) = state.lock() {
+                            let full = st.project_dir().join(rel);
+                            if full.exists() {
+                                let (_, engine) = classify_file(&full);
+                                if matches!(engine, "SolidCraft" | "CADCraft" | "OrcaSlicer" | "GridCraft") {
+                                    st.launch_or_dock(engine, Some(full));
+                                } else {
+                                    let _ = Command::new("explorer.exe").arg(&full).spawn();
+                                }
+                                let s = st.status_json();
+                                send_js(&webview, &s);
+                            }
+                        }
+                    }
                     "switchTab" => {
                         let tab = v.get("tab").and_then(|t| t.as_str()).unwrap_or("SolidCraft").to_string();
                         if let Ok(mut st) = state.lock() {
@@ -763,18 +1014,18 @@ fn main() {
                         if let Ok(mut st) = state.lock() {
                             let rows = st.upsert_bom_item(name, category, dims, feats);
                             if open_grid && st.find_engine_exe("GridCraft").is_some() {
-                                let bom_path = st.bom_file.clone();
+                                let bom_path = st.bom_file();
                                 st.launch_or_dock("GridCraft", Some(bom_path));
                             }
                             let s = st.status_json();
                             send_js(&webview, &s);
-                            let toast = json!({"type": "toast", "msg": format!("BOM updated ({} parts) — manual edits preserved", rows)}).to_string();
+                            let toast = json!({"type": "toast", "msg": format!("Project BOM updated ({} parts) — manual edits preserved", rows)}).to_string();
                             send_js(&webview, &toast);
                         }
                     }
                     "reloadBomInGridCraft" => {
                         if let Ok(mut st) = state.lock() {
-                            let bom_path = st.bom_file.clone();
+                            let bom_path = st.bom_file();
                             st.launch_or_dock("GridCraft", Some(bom_path));
                             let s = st.status_json();
                             send_js(&webview, &s);
@@ -785,45 +1036,46 @@ fn main() {
                             st.notes_visible = !st.notes_visible;
                             notes_window.set_visible(st.notes_visible);
                             if st.notes_visible {
+                                push_project_notes(&st, &notes_webview);
                                 notes_window.set_focus();
                             }
                         }
                     }
                     "openWorkspace" => {
                         if let Ok(st) = state.lock() {
-                            let _ = Command::new("explorer.exe").arg(&st.workspace_dir).spawn();
+                            let _ = Command::new("explorer.exe").arg(st.project_dir()).spawn();
                         }
                     }
                     "openModelDialog" => {
-                        if let Ok(st) = state.lock() {
-                            st.hide_all_except("");
-                        }
+                        if let Ok(st) = state.lock() { st.hide_all_except(""); }
                         if let Some(path) = rfd::FileDialog::new()
-                            .set_title("Load .STEP or .STL into InfiniCAD")
+                            .set_title("Load .STEP or .STL into Project")
                             .add_filter("3D CAD Models", &["step", "stp", "stl", "STEP", "STP", "STL"])
                             .pick_file()
                         {
                             if let Ok(content) = fs::read_to_string(&path) {
+                                if let Ok(st) = state.lock() {
+                                    let _ = st.import_file_into_project(&path);
+                                    let s = st.status_json();
+                                    send_js(&webview, &s);
+                                }
                                 let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("model.step");
                                 let msg = json!({"type": "loadModelData", "filename": fname, "content": content}).to_string();
                                 send_js(&webview, &msg);
                             }
                         }
-                        if let Ok(mut st) = state.lock() {
-                            st.sync_active_docked(true);
-                        }
+                        if let Ok(mut st) = state.lock() { st.sync_active_docked(true); }
                     }
                     "openDxfDialog" => {
-                        if let Ok(st) = state.lock() {
-                            st.hide_all_except("");
-                        }
+                        if let Ok(st) = state.lock() { st.hide_all_except(""); }
                         if let Some(path) = rfd::FileDialog::new()
                             .set_title("Open .DXF / .DWG in CADCraft")
                             .add_filter("2D CAD Drawings", &["dxf", "dwg", "DXF", "DWG"])
                             .pick_file()
                         {
                             if let Ok(mut st) = state.lock() {
-                                st.launch_or_dock("CADCraft", Some(path));
+                                let dest = st.import_file_into_project(&path).unwrap_or(path);
+                                st.launch_or_dock("CADCraft", Some(dest));
                                 let s = st.status_json();
                                 send_js(&webview, &s);
                             }
@@ -834,15 +1086,16 @@ fn main() {
                     "saveFile" => {
                         let fname = v.get("filename").and_then(|x| x.as_str()).unwrap_or("export.txt");
                         let content = v.get("content").and_then(|x| x.as_str()).unwrap_or("");
-                        if let Ok(st) = state.lock() {
-                            st.hide_all_except("");
-                        }
+                        if let Ok(st) = state.lock() { st.hide_all_except(""); }
                         if let Some(path) = rfd::FileDialog::new().set_file_name(fname).save_file() {
-                            let _ = fs::write(path, content);
+                            let _ = fs::write(&path, content);
+                            if let Ok(st) = state.lock() {
+                                let _ = st.refresh_ledger();
+                                let s = st.status_json();
+                                send_js(&webview, &s);
+                            }
                         }
-                        if let Ok(mut st) = state.lock() {
-                            st.sync_active_docked(true);
-                        }
+                        if let Ok(mut st) = state.lock() { st.sync_active_docked(true); }
                     }
                     "launchEngine" => {
                         let eng = v.get("engine").and_then(|x| x.as_str()).unwrap_or("");
@@ -852,9 +1105,7 @@ fn main() {
                             let mut out_path = None;
                             if let (Some(f), Some(c)) = (fname, content) {
                                 if !f.is_empty() && !c.is_empty() {
-                                    let p = st.workspace_dir.join(f);
-                                    let _ = fs::write(&p, c);
-                                    out_path = Some(p);
+                                    out_path = Some(st.save_output_to_project(eng, f, c));
                                 }
                             }
                             st.launch_or_dock(eng, out_path);
@@ -871,18 +1122,13 @@ fn main() {
                 match msg_type {
                     "notesReady" => {
                         if let Ok(st) = state.lock() {
-                            let notes_val: Value = fs::read_to_string(&st.notes_file)
-                                .ok()
-                                .and_then(|t| serde_json::from_str(&t).ok())
-                                .unwrap_or_else(|| json!([]));
-                            let payload = json!({"type": "notesLoaded", "notes": notes_val}).to_string();
-                            send_notes_js(&notes_webview, &payload);
+                            push_project_notes(&st, &notes_webview);
                         }
                     }
                     "saveNotes" => {
                         if let (Ok(st), Some(arr)) = (state.lock(), v.get("notes")) {
                             if let Ok(txt) = serde_json::to_string_pretty(arr) {
-                                let _ = fs::write(&st.notes_file, txt);
+                                let _ = fs::write(st.notes_file(), txt);
                             }
                         }
                     }

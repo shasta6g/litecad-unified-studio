@@ -73,7 +73,7 @@
 
     /* COLLAPSIBLE LIQUID GLASS SIDEBAR */
     #sidebar {
-      width: 316px; flex-shrink: 0; height: 100%;
+      width: 324px; flex-shrink: 0; height: 100%;
       border-left: 1px solid rgba(255,255,255,0.14);
       background:
         radial-gradient(circle at 85% 10%, rgba(56,189,248,0.18), transparent 45%),
@@ -132,7 +132,8 @@
     <div class="brand">
       <img src="logo.png" alt="InfiniCAD" />
       <span class="brand-t">Infini<span style="color:#38bdf8;">CAD</span></span>
-      <span class="rust-pill">PURE RUST</span>
+      <select id="projSelect" class="glass-select" style="width:142px; padding:4px 8px; font-size:11px; border-radius:8px;" onchange="ipcSend({type:'switchProject', name:this.value})" title="Switch active project folder"></select>
+      <button class="rail-btn" style="width:24px; height:24px; font-size:13px;" title="Create New Project Folder" onclick="createNewProject()">+</button>
     </div>
     <nav class="tabs">
       <button class="tab active" data-tab="SolidCraft" onclick="switchTab('SolidCraft')"><span class="dot" style="background:#38bdf8;"></span>1. SolidCraft</button>
@@ -291,6 +292,18 @@
           <button class="glass-btn accent-sky" onclick="syncPartToBom(true)"><span>Sync Part → GridCraft BOM</span><span>BOM</span></button>
         </div>
 
+        <!-- PROJECT LEDGER CARD (ALL PROJECT FILES IN ONE FOLDER) -->
+        <div class="glass-card" style="display:flex; flex-direction:column; gap:6px;">
+          <div style="display:flex; align-items:center; justify-content:space-between;">
+            <span class="sec-lbl" style="margin:0; color:#bae6fd;">Project Ledger</span>
+            <div style="display:flex; gap:4px;">
+              <button onclick="ipcSend({type:'importToProject'})" style="background:rgba(56,189,248,0.22); border:1px solid rgba(56,189,248,0.45); color:#bae6fd; border-radius:6px; padding:2px 7px; font-size:10px; font-weight:600; cursor:pointer;">+ Import</button>
+              <button onclick="ipcSend({type:'openWorkspace'})" style="background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.16); color:#cbd5e1; border-radius:6px; padding:2px 7px; font-size:10px; font-weight:600; cursor:pointer;" title="Open project folder in Explorer">📁</button>
+            </div>
+          </div>
+          <div id="ledgerList" style="max-height:145px; overflow-y:auto; display:flex; flex-direction:column; gap:4px;"></div>
+        </div>
+
         <!-- ENGINE STATUS FOOTER -->
         <div class="glass-card" style="margin-top:auto; display:flex; flex-direction:column; gap:6px;">
           <div class="sec-lbl" style="margin:0;">Native x64 Engines</div>
@@ -350,6 +363,7 @@
   };
 
   window.relaunchActive = () => ipc({ type: 'launchEngine', engine: activeTab });
+  window.createNewProject = () => { const n = prompt('New project folder name:', 'Project_' + new Date().toISOString().slice(0,10)); if (n && n.trim()) ipc({ type: 'createProject', name: n.trim() }); };
   window.toggleSidebar = collapsed => {
     document.getElementById('sidebar').classList.toggle('collapsed', collapsed);
     ipc({ type: 'toggleSidebar', collapsed });
@@ -550,6 +564,21 @@
       setB('bGC', 'GridCraft', !!d.engines.GridCraft);
       if (d.scRenderer) document.getElementById('scRenderer').value = d.scRenderer;
       if (typeof d.bomRows === 'number') document.getElementById('bomPill').textContent = `BOM: ${d.bomRows} part${d.bomRows === 1 ? '' : 's'}`;
+      if (Array.isArray(d.projects)) {
+        const sel = document.getElementById('projSelect');
+        sel.innerHTML = d.projects.map(p => `<option value="${p}" ${p === d.activeProject ? 'selected' : ''}>📁 ${p}</option>`).join('');
+      }
+      if (d.ledger && Array.isArray(d.ledger.files)) {
+        const ll = document.getElementById('ledgerList');
+        if (!d.ledger.files.length) {
+          ll.innerHTML = '<div style="font-size:10.5px; color:#94a3b8;">No files yet. Click + Import or load a CAD model.</div>';
+        } else {
+          ll.innerHTML = d.ledger.files.map(f => {
+            const safePath = f.rel_path.replace(/'/g, "\\'");
+            return `<button class="glass-btn" style="padding:5px 8px; font-size:10.5px; border-radius:8px;" onclick="ipcSend({type:'openLedgerFile', relPath:'${safePath}'})" title="${f.rel_path} (${f.engine})"><span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${f.name}</span><span style="color:#94a3b8; font-size:9.5px; flex-shrink:0;">${f.kind} ↗</span></button>`;
+          }).join('');
+        }
+      }
     } else if (d.type === 'loadModelData') {
       loadModel(d.content, d.filename);
     } else if (d.type === 'toast') {

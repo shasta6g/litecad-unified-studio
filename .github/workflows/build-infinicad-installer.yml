@@ -146,12 +146,22 @@ jobs:
           if ($pApp.HasExited) { throw "Pure Rust InfiniCAD.exe crashed on startup! ExitCode=$($pApp.ExitCode)" }
           $runningSC = Get-Process -Name "solidcraft" -ErrorAction SilentlyContinue
           if (-not $runningSC) { throw "InfiniCAD did not auto-launch bundled SolidCraft!" }
-          $wsBom = Join-Path $env:USERPROFILE "Documents\InfiniCAD\Workspace\InfiniCAD_BOM.csv"
-          if (-not (Test-Path $wsBom)) { throw "InfiniCAD did not auto-create Workspace BOM CSV!" }
+          $projDir = Join-Path $env:USERPROFILE "Documents\InfiniCAD\Projects\Default_Project"
+          foreach ($pf in @("infinicad_project.json", "BOM.csv", "sticky_notes.json")) {
+              if (-not (Test-Path (Join-Path $projDir $pf))) { throw "InfiniCAD did not auto-create project file: $pf" }
+          }
+          Write-Host "Project Folder + Ledger (infinicad_project.json + BOM.csv + sticky_notes.json) verified!" -ForegroundColor Green
           Save-Screen "test_infinicad_rust.png"
           Stop-Process -Id $pApp.Id -Force -ErrorAction SilentlyContinue
           Get-Process -Name "solidcraft","cadcraft","orca-slicer","gridcraft" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           Write-Host "[PASS 7/7] Pure Rust InfiniCAD integrated launch + auto-docked SolidCraft + BOM verified!" -ForegroundColor Green
+
+          # Upgrade-Over-Previous-Version Auto-Uninstall Test
+          Write-Host "Testing automatic uninstall of previous version during re-install..." -ForegroundColor Cyan
+          Start-Process "installer\InfiniCAD_Setup.exe" -ArgumentList "/VERYSILENT /NORESTART /DIR=`"$testDir`"" -Wait
+          if (-not (Test-Path "$testDir\InfiniCAD.exe")) { throw "Re-install over previous version failed!" }
+          if (-not (Test-Path (Join-Path $projDir "infinicad_project.json"))) { throw "Upgrade wiped user project ledger!" }
+          Write-Host "[PASS UPGRADE] Auto-uninstall of previous version + project preservation verified!" -ForegroundColor Green
 
           # Clean Uninstall Verification
           Start-Process "$testDir\unins000.exe" -ArgumentList "/VERYSILENT /NORESTART" -Wait

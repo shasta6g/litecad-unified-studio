@@ -1,4 +1,5 @@
 [Setup]
+AppId={{7B4E8A19-4F2C-4D9A-9E61-1F8C3B2A9012}
 AppName=InfiniCAD
 AppVersion=0.2-beta (Rust)
 AppPublisher=InfiniCAD Contributors
@@ -25,7 +26,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 [Messages]
 SetupWindowTitle=InfiniCAD Setup
 WelcomeLabel1=Welcome to InfiniCAD
-WelcomeLabel2=Install the unified all-in-one CAD & 3D printing suite on Windows x64:%n%n  •  SolidCraft — Native 3D Parametric CAD%n  •  CADCraft — Native 2D DXF Drafting%n  •  OrcaSlicer — Native 3D Print Slicer%n  •  GridCraft — Native Auto-Updating & Editable BOM%n  •  Pure Rust Host · Liquid Glass Sidebar & Bridge%n%nEverything installs together in one clean step with no extra downloads.
+WelcomeLabel2=Install the Pure Rust all-in-one CAD, Drafting, Slicing & BOM suite on Windows x64:%n%n  •  SolidCraft — Native 3D Parametric CAD%n  •  CADCraft — Native 2D DXF/DWG Drafting%n  •  OrcaSlicer — Native 3D Print Slicer%n  •  GridCraft — Native Auto-Updating & Editable BOM%n  •  Project Folders with Ledger, Liquid Glass Sidebar & Sticky Notes%n%nAny previous InfiniCAD version is automatically uninstalled first while keeping all your saved projects safe.
 FinishedHeadingLabel=InfiniCAD is Ready
 FinishedLabel=InfiniCAD and all four native x64 engines (SolidCraft, CADCraft, OrcaSlicer, and GridCraft BOM) have been installed together.%n%nClick Finish to launch InfiniCAD.
 
@@ -52,24 +53,73 @@ Filename: "{app}\InfiniCAD.exe"; Description: "Launch InfiniCAD now"; Flags: now
 function DwmSetWindowAttribute(hwnd: HWND; dwAttribute: DWORD; var pvAttribute: Integer; cbAttribute: DWORD): HRESULT;
   external 'DwmSetWindowAttribute@dwmapi.dll stdcall delayload';
 
+function GetPreviousUninstallString(): String;
+var
+  Keys: array[0..1] of String;
+  I: Integer;
+  S: String;
+begin
+  Result := '';
+  // Check both new GUID AppId and legacy "InfiniCAD" AppId from v0.1.x - v0.2.22
+  Keys[0] := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{7B4E8A19-4F2C-4D9A-9E61-1F8C3B2A9012}_is1';
+  Keys[1] := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\InfiniCAD_is1';
+  for I := 0 to 1 do
+  begin
+    if RegQueryStringValue(HKLM, Keys[I], 'UninstallString', S) and (S <> '') then
+    begin
+      Result := S;
+      Exit;
+    end;
+    if RegQueryStringValue(HKCU, Keys[I], 'UninstallString', S) and (S <> '') then
+    begin
+      Result := S;
+      Exit;
+    end;
+  end;
+end;
+
+procedure CloseRunningInfiniCAD();
+var
+  ResultCode: Integer;
+begin
+  Exec('taskkill.exe', '/F /IM InfiniCAD.exe /IM solidcraft.exe /IM cadcraft.exe /IM orca-slicer.exe /IM gridcraft.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  UninstStr: String;
+  ResultCode: Integer;
+begin
+  Result := '';
+  CloseRunningInfiniCAD();
+  UninstStr := GetPreviousUninstallString();
+  if UninstStr <> '' then
+  begin
+    UninstStr := RemoveQuotes(UninstStr);
+    if FileExists(UninstStr) then
+    begin
+      Exec(UninstStr, '/VERYSILENT /NORESTART /SUPPRESSMSGBOXES', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+      Sleep(1200);
+    end;
+  end;
+end;
+
 procedure InitializeWizard();
 var
   DarkMode: Integer;
 begin
-  // Enable Windows 11 Dark Title Bar for Material 3 / Liquid Glass look
   DarkMode := 1;
   try
     DwmSetWindowAttribute(WizardForm.Handle, 20, DarkMode, SizeOf(DarkMode));
   except
   end;
 
-  // Clean Material 3 Dark Surface Palette (BGR hex) + Segoe UI Typography
   WizardForm.Font.Name := 'Segoe UI';
   WizardForm.Font.Size := 10;
   WizardForm.Font.Color := $00F9F5F1;
 
-  WizardForm.Color := $001B100B;          // #0B101B obsidian glass surface
-  WizardForm.MainPanel.Color := $00241711; // #111724 elevated glass header
+  WizardForm.Color := $001B100B;
+  WizardForm.MainPanel.Color := $00241711;
   WizardForm.InnerPage.Color := $001B100B;
   WizardForm.WelcomePage.Color := $001B100B;
   WizardForm.FinishedPage.Color := $001B100B;
@@ -86,7 +136,7 @@ begin
   WizardForm.PageNameLabel.Font.Name := 'Segoe UI';
   WizardForm.PageNameLabel.Font.Size := 12;
   WizardForm.PageNameLabel.Font.Style := [fsBold];
-  WizardForm.PageNameLabel.Font.Color := $00F8BD38; // #38BDF8 luminous cyan
+  WizardForm.PageNameLabel.Font.Color := $00F8BD38;
 
   WizardForm.PageDescriptionLabel.Font.Color := $00E1D5CB;
   WizardForm.SelectDirLabel.Font.Color := $00E1D5CB;
@@ -106,7 +156,7 @@ begin
   WizardForm.FinishedHeadingLabel.Font.Name := 'Segoe UI';
   WizardForm.FinishedHeadingLabel.Font.Size := 16;
   WizardForm.FinishedHeadingLabel.Font.Style := [fsBold];
-  WizardForm.FinishedHeadingLabel.Font.Color := $0099D334; // #34D399 emerald
+  WizardForm.FinishedHeadingLabel.Font.Color := $0099D334;
   WizardForm.FinishedLabel.Font.Color := $00E1D5CB;
 
   WizardForm.RunList.Color := $001B100B;
