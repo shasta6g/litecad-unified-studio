@@ -20,12 +20,16 @@ use wry::{WebContext, WebViewBuilder};
 use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
 use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+use windows_sys::Win32::Foundation::CloseHandle;
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetClientRect, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
     IsIconic, IsWindow, IsWindowVisible, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    GWLP_HWNDPARENT, GWL_EXSTYLE, GWL_STYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER,
-    SW_HIDE, SW_SHOWNOACTIVATE, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX,
-    WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
+    GWLP_HWNDPARENT, GWL_EXSTYLE, GWL_STYLE, HWND_TOP, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOWNOACTIVATE, WS_CAPTION, WS_EX_APPWINDOW,
+    WS_EX_TOOLWINDOW, WS_MAXIMIZE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
 };
 
 const TOP_BAR_H: i32 = 46;
@@ -469,18 +473,24 @@ impl AppState {
             if slot.hwnd.is_null() || IsWindow(slot.hwnd) == 0 {
                 return;
             }
-            if !force && slot.last_rect == (x, y, w, h) && IsWindowVisible(slot.hwnd) != 0 {
+            let mut cur_rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            let actual_matches = GetWindowRect(slot.hwnd, &mut cur_rc) != 0
+                && (cur_rc.left - x).abs() <= 2
+                && (cur_rc.top - y).abs() <= 2
+                && ((cur_rc.right - cur_rc.left) - w).abs() <= 2
+                && ((cur_rc.bottom - cur_rc.top) - h).abs() <= 2;
+            if !force && actual_matches && slot.last_rect == (x, y, w, h) && IsWindowVisible(slot.hwnd) != 0 {
                 return;
             }
             slot.last_rect = (x, y, w, h);
             SetWindowPos(
                 slot.hwnd,
-                std::ptr::null_mut(),
+                HWND_TOP,
                 x,
                 y,
                 w,
                 h,
-                SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_NOZORDER,
+                SWP_NOACTIVATE | SWP_FRAMECHANGED,
             );
             ShowWindow(slot.hwnd, SW_SHOWNOACTIVATE);
         }
@@ -730,9 +740,30 @@ unsafe extern "system" fn enum_windows_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
     1
 }
 
-fn find_main_window(root_pid: u32, _exe_stem: &str, main_hwnd: HWND) -> HWND {
+fn find_main_window(root_pid: u32, exe_stem: &str, main_hwnd: HWND) -> HWND {
     let mut pids = HashSet::new();
     pids.insert(root_pid);
+    let target_exe = format!("{}.exe", exe_stem.to_lowercase());
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if !snap.is_null() && snap != (-1isize as _) {
+            let mut pe: PROCESSENTRY32W = std::mem::zeroed();
+            pe.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            if Process32FirstW(snap, &mut pe) != 0 {
+                loop {
+                    let len = pe.szExeFile.iter().position(|&c| c == 0).unwrap_or(pe.szExeFile.len());
+                    let name = String::from_utf16_lossy(&pe.szExeFile[..len]).to_lowercase();
+                    if name == target_exe || pe.th32ParentProcessID == root_pid {
+                        pids.insert(pe.th32ProcessID);
+                    }
+                    if Process32NextW(snap, &mut pe) == 0 {
+                        break;
+                    }
+                }
+            }
+            CloseHandle(snap);
+        }
+    }
     let mut ctx = EnumCtx {
         pids,
         main_hwnd,
@@ -746,8 +777,12 @@ fn find_main_window(root_pid: u32, _exe_stem: &str, main_hwnd: HWND) -> HWND {
 }
 
 unsafe fn attach_window_inside(hwnd: HWND, owner_hwnd: HWND) {
+    // Un-maximize and temporarily hide so Windows reliably removes the taskbar button and applies new bounds
+    ShowWindow(hwnd, SW_RESTORE);
+    ShowWindow(hwnd, SW_HIDE);
+
     let mut style = GetWindowLongPtrW(hwnd, GWL_STYLE);
-    style &= !((WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU) as isize);
+    style &= !((WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_MAXIMIZE) as isize);
     SetWindowLongPtrW(hwnd, GWL_STYLE, style);
 
     let mut ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
@@ -793,7 +828,8 @@ fn main() {
 
     let window = WindowBuilder::new()
         .with_title("InfiniCAD v0.2-beta (Rust) — SolidCraft · CADCraft · OrcaSlicer · GridCraft")
-        .with_inner_size(LogicalSize::new(1560.0, 950.0))
+        .with_inner_size(LogicalSize::new(1280.0, 820.0))
+        .with_maximized(true)
         .build(&event_loop)
         .expect("Failed to create InfiniCAD window");
 
