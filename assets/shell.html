@@ -185,6 +185,7 @@
         <!-- TAB 1: SOLIDCRAFT TOOLS -->
         <div id="secSC" class="glass-card" style="display:flex; flex-direction:column; gap:7px;">
           <div class="sec-lbl" style="color:#7dd3fc;">SolidCraft Tools</div>
+          <button class="glass-btn accent-sky" onclick="convertToParametricSc()"><span>Convert STEP → Parametric .SC</span><span>★ .SC</span></button>
           <button class="glass-btn accent-emerald" onclick="sendProjToCADCraft('projViewSC')"><span>Project 3D → CADCraft</span><span>.DXF ↗</span></button>
           <div style="display:flex; gap:6px;">
             <select id="projViewSC" class="glass-select" style="flex:1;">
@@ -335,6 +336,7 @@
     y: +document.getElementById('sY').value || 0,
     z: +document.getElementById('sZ').value || 0
   });
+  window.convertToParametricSc = () => ipc({ type: 'convertToParametricSc', ...getDims() });
   window.syncPartToBom = openGrid => ipc({ type: 'syncActiveToBom', ...getDims(), openGrid });
   window.sendProjToCADCraft = (selId = 'projViewSC') => ipc({ type: 'projectToCADCraft', view: document.getElementById(selId).value, ...getDims() });
   window.saveProjSvg = (selId = 'projViewSC') => ipc({ type: 'saveProjSvg', view: document.getElementById(selId).value, ...getDims() });

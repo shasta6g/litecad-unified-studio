@@ -391,6 +391,102 @@ impl AppState {
             .unwrap_or(0)
     }
 
+    fn find_solidcraft_cli(&self) -> Option<PathBuf> {
+        let search_roots = [
+            self.app_dir.join("engines").join("solidcraft"),
+            self.local_engines_dir.join("solidcraft"),
+        ];
+        for root in &search_roots {
+            if let Some(hit) = find_file_recursive_exact(root, "solidcraft-cli.exe") {
+                return Some(hit);
+            }
+        }
+        None
+    }
+
+    fn convert_active_to_parametric_sc(&self, tx: f64, ty: f64, tz: f64) -> Result<(PathBuf, String), String> {
+        let Some(m) = &self.active_model else {
+            return Err("Load a .STEP file first".into());
+        };
+        let stem = Path::new(&m.name)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("part");
+        let dir3d = self.project_dir().join("3d");
+        let _ = fs::create_dir_all(&dir3d);
+
+        // 1. Always write our Rust B-Rep recognized parametric feature script (<stem>_parametric.json)
+        let script_json = m.to_solidcraft_parametric_script(tx, ty, tz);
+        let script_path = dir3d.join(format!("{}_parametric.json", stem));
+        fs::write(&script_path, &script_json).map_err(|e| e.to_string())?;
+
+        let out_sc = dir3d.join(format!("{}_parametric.sc", stem));
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        if let Some(cli) = self.find_solidcraft_cli() {
+            // Try SolidCraft's built-in parametric reconstructor first (if supported on this STEP)
+            if !m.source_path.is_empty() && Path::new(&m.source_path).exists() {
+                let recon_json = dir3d.join(format!("{}_reconstructed.json", stem));
+                let recon_ok = Command::new(&cli)
+                    .args(["reconstruct", &m.source_path, "--out"])
+                    .arg(&recon_json)
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false);
+                if recon_ok && recon_json.exists() {
+                    let run_ok = Command::new(&cli)
+                        .arg("run")
+                        .arg(&recon_json)
+                        .arg("--save")
+                        .arg(&out_sc)
+                        .creation_flags(CREATE_NO_WINDOW)
+                        .status()
+                        .map(|s| s.success())
+                        .unwrap_or(false);
+                    if run_ok && out_sc.exists() {
+                        let _ = self.refresh_ledger();
+                        return Ok((out_sc, "Converted STEP → native parametric .sc (full B-Rep feature tree)".into()));
+                    }
+                }
+            }
+
+            // Compile our Rust-recognized parametric feature script (Base Extrude Boss + Holes) into native .sc
+            let run_ours = Command::new(&cli)
+                .arg("run")
+                .arg(&script_path)
+                .arg("--allow-errors")
+                .arg("--save")
+                .arg(&out_sc)
+                .creation_flags(CREATE_NO_WINDOW)
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if run_ours && out_sc.exists() {
+                let _ = self.refresh_ledger();
+                return Ok((out_sc, format!("Converted to editable parametric .sc ({} recognized features)", m.recognized_holes.len() + 1)));
+            }
+
+            // Fallback: convert STEP into native .sc via solidcraft-cli --in
+            if !m.source_path.is_empty() && Path::new(&m.source_path).exists() {
+                let imp_ok = Command::new(&cli)
+                    .args(["run", "--in", &m.source_path, "--save"])
+                    .arg(&out_sc)
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false);
+                if imp_ok && out_sc.exists() {
+                    let _ = self.refresh_ledger();
+                    return Ok((out_sc, "Converted STEP → native SolidCraft .sc + feature script".into()));
+                }
+            }
+        }
+
+        let _ = self.refresh_ledger();
+        Ok((script_path, "Saved parametric feature script (.json) in project 3d/ folder".into()))
+    }
+
     fn find_engine_exe(&self, engine: &str) -> Option<PathBuf> {
         let exe_name = match engine {
             "SolidCraft" => "solidcraft.exe",
@@ -738,6 +834,26 @@ fn parse_csv_line(line: &str) -> Vec<String> {
     }
     out.push(cur);
     out
+}
+
+fn find_file_recursive_exact(dir: &Path, target_lower: &str) -> Option<PathBuf> {
+    if !dir.exists() {
+        return None;
+    }
+    let entries = fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            if let Some(found) = find_file_recursive_exact(&p, target_lower) {
+                return Some(found);
+            }
+        } else if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+            if name.eq_ignore_ascii_case(target_lower) {
+                return Some(p);
+            }
+        }
+    }
+    None
 }
 
 fn find_file_recursive(dir: &Path, target_lower: &str) -> Option<PathBuf> {
@@ -1262,6 +1378,26 @@ fn main() {
                             }
                         }
                         if let Ok(mut st) = state.lock() { st.sync_active_docked(true); }
+                    }
+                    "convertToParametricSc" => {
+                        let tx = v.get("x").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                        let ty = v.get("y").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                        let tz = v.get("z").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                        if let Ok(mut st) = state.lock() {
+                            match st.convert_active_to_parametric_sc(tx, ty, tz) {
+                                Ok((out_path, msg)) => {
+                                    if out_path.extension().and_then(|e| e.to_str()) == Some("sc") {
+                                        st.launch_or_dock("SolidCraft", Some(out_path));
+                                    }
+                                    let s = st.status_json();
+                                    send_js(&webview, &s);
+                                    send_js(&webview, &json!({"type": "toast", "msg": msg}).to_string());
+                                }
+                                Err(err) => {
+                                    send_js(&webview, &json!({"type": "toast", "msg": err}).to_string());
+                                }
+                            }
+                        }
                     }
                     "projectToCADCraft" => {
                         let view = v.get("view").and_then(|x| x.as_str()).unwrap_or("top");

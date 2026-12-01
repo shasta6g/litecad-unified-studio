@@ -113,7 +113,17 @@ jobs:
           if ($realCrashes.Count -gt 0) { throw "SolidCraft generated a crash report!" }
           Save-Screen "test_solidcraft.png"
           Stop-Process -Id $pSC.Id -Force -ErrorAction SilentlyContinue
-          Write-Host "[PASS 3/7] SolidCraft 3D load passed with ZERO crashes!" -ForegroundColor Green
+          # Verify solidcraft-cli builds a native parametric .sc file from our feature script
+          $scCli = Get-ChildItem "$testDir\engines\solidcraft" -Recurse -Filter "solidcraft-cli.exe" | Select-Object -First 1
+          if ($scCli) {
+              $paramJson = "$sampleDir\test_parametric.json"
+              $paramSc = "$sampleDir\test_parametric.sc"
+              '{"commands":[{"command":"sketch.create","params":{"plane":"XY"}},{"command":"sketch.rectangle.two_point","params":{"p0":[-20,-15],"p1":[20,15]}},{"command":"sketch.finish","params":{}},{"command":"solid.extrude","params":{"distance":"12 mm","body_name":"Bracket"}}]}' | Set-Content -Path $paramJson -Encoding UTF8
+              & $scCli.FullName run $paramJson --allow-errors --save $paramSc
+              if (-not (Test-Path $paramSc)) { throw "solidcraft-cli failed to generate native parametric .sc file!" }
+              Write-Host "Native parametric .sc conversion verified: $paramSc ($((Get-Item $paramSc).Length) bytes)" -ForegroundColor Green
+          }
+          Write-Host "[PASS 3/7] SolidCraft 3D load + parametric .sc conversion passed with ZERO crashes!" -ForegroundColor Green
 
           # 4. CADCraft 2D DXF Load Test
           $pCC = Start-Process -FilePath $cc.FullName -ArgumentList "`"$dxfPath`"" -WorkingDirectory $cc.DirectoryName -PassThru

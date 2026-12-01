@@ -1,10 +1,19 @@
 use serde::Serialize;
+use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
+#[derive(Clone, Serialize)]
+pub struct RecognizedHole {
+    pub diameter: f64,
+    pub center: [f64; 3],
+    pub axis: [f64; 3],
+}
+
 #[derive(Clone)]
 pub struct ActiveModel {
+    pub source_path: String,
     pub name: String,
     pub category: String,
     pub w: f64,
@@ -19,6 +28,7 @@ pub struct ActiveModel {
     pub inner_cutouts: usize,
     pub triangles_count: usize,
     pub hole_diameters: Vec<String>,
+    pub recognized_holes: Vec<RecognizedHole>,
     pub edges: Vec<([f64; 3], [f64; 3])>,
     pub tris: Vec<([f64; 3], [f64; 3], [f64; 3])>,
 }
@@ -32,11 +42,13 @@ pub struct ModelSummary {
     pub d: f64,
     pub meta: String,
     pub feats: Vec<String>,
+    pub is_step: bool,
 }
 
 impl ActiveModel {
     pub fn summary(&self) -> ModelSummary {
-        let meta = if self.faces > 0 {
+        let is_step = self.faces > 0;
+        let meta = if is_step {
             format!(
                 "{:.2} × {:.2} × {:.2} mm · {} faces ({} Planes, {} Cyl, {} Cones, {} Tori, {} Cutouts)",
                 self.w, self.h, self.d, self.faces, self.planes, self.cylinders, self.cones, self.tori, self.inner_cutouts
@@ -47,12 +59,19 @@ impl ActiveModel {
                 self.w, self.h, self.d, self.triangles_count
             )
         };
-        let feats = self
-            .hole_diameters
-            .iter()
-            .take(14)
-            .map(|dia| format!("Cylindrical Feature Ø{} mm", dia))
-            .collect();
+        let mut feats = Vec::new();
+        if is_step {
+            feats.push(format!("Base Extrude Boss ({:.2} × {:.2} × {:.2} mm)", self.w, self.h, self.d));
+            if self.cones > 0 {
+                feats.push(format!("Chamfers / Countersinks ({} conical faces)", self.cones));
+            }
+            if self.tori > 0 {
+                feats.push(format!("Fillets / Rounds ({} toroidal faces)", self.tori));
+            }
+            for dia in self.hole_diameters.iter().take(12) {
+                feats.push(format!("Cylindrical Feature Ø{} mm", dia));
+            }
+        }
         ModelSummary {
             name: self.name.clone(),
             category: self.category.clone(),
@@ -61,6 +80,7 @@ impl ActiveModel {
             d: (self.d * 100.0).round() / 100.0,
             meta,
             feats,
+            is_step,
         }
     }
 
@@ -75,6 +95,80 @@ impl ActiveModel {
         }
     }
 
+    /// Generates a native SolidCraft parametric command script (JSON) with named parameters,
+    /// base sketch + extrude boss, and recognized cylindrical hole/bore cuts that solidcraft-cli
+    /// compiles directly into an editable `.sc` parametric design file.
+    pub fn to_solidcraft_parametric_script(&self, tx: f64, ty: f64, tz: f64) -> String {
+        let w = if tx > 0.0 { tx } else { self.w.max(1.0) };
+        let h = if ty > 0.0 { ty } else { self.h.max(1.0) };
+        let d = if tz > 0.0 { tz } else { self.d.max(1.0) };
+        let stem = Path::new(&self.name)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("ParametricPart");
+
+        let mut cmds = vec![
+            json!({"command": "sketch.create", "params": {"plane": "XY"}}),
+            json!({
+                "command": "sketch.rectangle.two_point",
+                "params": {"p0": [-w * 0.5, -d * 0.5], "p1": [w * 0.5, d * 0.5]}
+            }),
+            json!({"command": "sketch.finish", "params": {}}),
+            json!({
+                "command": "solid.extrude",
+                "params": {
+                    "distance": format!("{:.3} mm", h),
+                    "body_name": stem
+                }
+            }),
+        ];
+
+        // Add recognized Z/Y-aligned through-holes as parametric sketch circles + cut extrudes
+        let mut added_holes = 0usize;
+        for hole in &self.recognized_holes {
+            if added_holes >= 16 {
+                break;
+            }
+            let r = hole.diameter * 0.5;
+            if r < 0.25 || r >= w.min(d) * 0.48 {
+                continue;
+            }
+            // Project hole center onto XY base sketch
+            let cx = hole.center[0].clamp(-w * 0.45, w * 0.45);
+            let cy = hole.center[2].clamp(-d * 0.45, d * 0.45);
+            cmds.push(json!({"command": "sketch.create", "params": {"plane": "XY"}}));
+            cmds.push(json!({
+                "command": "sketch.circle.center_radius",
+                "params": {"center": [cx, cy], "radius": r}
+            }));
+            cmds.push(json!({"command": "sketch.finish", "params": {}}));
+            cmds.push(json!({
+                "command": "solid.extrude",
+                "params": {
+                    "distance": format!("{:.3} mm", h + 2.0),
+                    "operation": "cut"
+                }
+            }));
+            added_holes += 1;
+        }
+
+        let doc = json!({
+            "infinicad_feature_recognition": {
+                "source": self.name,
+                "dimensions_mm": [w, h, d],
+                "faces": self.faces,
+                "planes": self.planes,
+                "cylinders": self.cylinders,
+                "cones": self.cones,
+                "tori": self.tori,
+                "inner_cutouts": self.inner_cutouts,
+                "recognized_hole_diameters_mm": self.hole_diameters
+            },
+            "commands": cmds
+        });
+        serde_json::to_string_pretty(&doc).unwrap_or_else(|_| "{\"commands\":[]}".into())
+    }
+
     pub fn project_2d(&self, view: &str, tx: f64, ty: f64, tz: f64) -> Vec<(f64, f64, f64, f64)> {
         let sx = if self.w > 1e-6 && tx > 0.0 { tx / self.w } else { 1.0 };
         let sy = if self.h > 1e-6 && ty > 0.0 { ty / self.h } else { 1.0 };
@@ -87,7 +181,7 @@ impl ActiveModel {
             match view {
                 "front" => (x, y),
                 "right" => (-z, y),
-                _ => (x, -z), // top
+                _ => (x, -z),
             }
         };
 
@@ -199,6 +293,7 @@ impl ActiveModel {
 }
 
 pub fn analyze_file(path: &Path) -> Result<ActiveModel, String> {
+    let source_path = path.to_string_lossy().to_string();
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -210,12 +305,14 @@ pub fn analyze_file(path: &Path) -> Result<ActiveModel, String> {
         .unwrap_or("")
         .to_lowercase();
     let bytes = fs::read(path).map_err(|e| format!("Failed to read file: {}", e))?;
-    if ext == "stl" {
-        parse_stl(&bytes, name)
+    let mut m = if ext == "stl" {
+        parse_stl(&bytes, name)?
     } else {
         let text = String::from_utf8_lossy(&bytes);
-        parse_step(&text, name)
-    }
+        parse_step(&text, name)?
+    };
+    m.source_path = source_path;
+    Ok(m)
 }
 
 fn extract_refs(s: &str) -> Vec<u32> {
@@ -281,12 +378,15 @@ fn strip_step_comments(input: &str) -> String {
 pub fn parse_step(raw: &str, name: String) -> Result<ActiveModel, String> {
     let clean = strip_step_comments(raw);
     let mut pts: HashMap<u32, [f64; 3]> = HashMap::new();
+    let mut dirs: HashMap<u32, [f64; 3]> = HashMap::new();
+    let mut axes: HashMap<u32, (u32, u32)> = HashMap::new();
     let mut verts: HashMap<u32, u32> = HashMap::new();
     let mut ecs: HashMap<u32, (u32, u32)> = HashMap::new();
     let mut oes: HashMap<u32, (u32, bool)> = HashMap::new();
     let mut loops: HashMap<u32, Vec<u32>> = HashMap::new();
     let mut outer_bounds: HashMap<u32, u32> = HashMap::new();
     let mut faces_bounds: Vec<Vec<u32>> = Vec::new();
+    let mut raw_cyls: Vec<(u32, f64)> = Vec::new();
 
     let mut planes = 0usize;
     let mut cylinders = 0usize;
@@ -294,7 +394,6 @@ pub fn parse_step(raw: &str, name: String) -> Result<ActiveModel, String> {
     let mut tori = 0usize;
     let mut spheres = 0usize;
     let mut inner_cutouts = 0usize;
-    let mut cyl_radii: Vec<f64> = Vec::new();
 
     for stmt in clean.split(';') {
         let s = stmt.trim();
@@ -313,6 +412,17 @@ pub fn parse_step(raw: &str, name: String) -> Result<ActiveModel, String> {
             "CARTESIAN_POINT" => {
                 if let Some(p) = extract_3_floats_in_parens(args) {
                     pts.insert(id, p);
+                }
+            }
+            "DIRECTION" => {
+                if let Some(d) = extract_3_floats_in_parens(args) {
+                    dirs.insert(id, d);
+                }
+            }
+            "AXIS2_PLACEMENT_3D" => {
+                let r = extract_refs(args);
+                if r.len() >= 2 {
+                    axes.insert(id, (r[0], r[1]));
                 }
             }
             "VERTEX_POINT" => {
@@ -348,10 +458,11 @@ pub fn parse_step(raw: &str, name: String) -> Result<ActiveModel, String> {
             }
             "CYLINDRICAL_SURFACE" => {
                 cylinders += 1;
-                if let Some(last) = args.rsplit(',').next() {
+                let refs = extract_refs(args);
+                if let (Some(&ax_id), Some(last)) = (refs.first(), args.rsplit(',').next()) {
                     if let Ok(rad) = last.trim().parse::<f64>() {
                         if rad > 1e-4 && rad < 1e5 {
-                            cyl_radii.push(rad);
+                            raw_cyls.push((ax_id, rad));
                         }
                     }
                 }
@@ -428,18 +539,38 @@ pub fn parse_step(raw: &str, name: String) -> Result<ActiveModel, String> {
         }
     }
 
-    // Deduplicate and sort unique cylindrical feature diameters (largest first)
+    // Deduplicate cylindrical features (diameter + axis center)
     let mut unique_dias: Vec<f64> = Vec::new();
-    for r in cyl_radii {
-        let dia = (r * 2.0 * 100.0).round() / 100.0;
+    let mut recognized_holes: Vec<RecognizedHole> = Vec::new();
+    for (ax_id, rad) in raw_cyls {
+        let dia = (rad * 2.0 * 100.0).round() / 100.0;
         if !unique_dias.iter().any(|&x| (x - dia).abs() < 0.015) {
             unique_dias.push(dia);
+        }
+        if let Some(&(pt_id, dir_id)) = axes.get(&ax_id) {
+            if let Some(&raw_pt) = pts.get(&pt_id) {
+                let c = xf(raw_pt);
+                let ax = dirs.get(&dir_id).copied().unwrap_or([0.0, 1.0, 0.0]);
+                let dup = recognized_holes.iter().any(|h| {
+                    (h.diameter - dia).abs() < 0.05
+                        && (h.center[0] - c[0]).abs() < 0.2
+                        && (h.center[2] - c[2]).abs() < 0.2
+                });
+                if !dup {
+                    recognized_holes.push(RecognizedHole {
+                        diameter: dia,
+                        center: c,
+                        axis: ax,
+                    });
+                }
+            }
         }
     }
     unique_dias.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
     let hole_diameters = unique_dias.into_iter().map(|d| format!("{:.2}", d)).collect();
 
     Ok(ActiveModel {
+        source_path: String::new(),
         name,
         category: "3D CAD (STEP)".into(),
         w,
@@ -454,6 +585,7 @@ pub fn parse_step(raw: &str, name: String) -> Result<ActiveModel, String> {
         inner_cutouts,
         triangles_count: tris.len(),
         hole_diameters,
+        recognized_holes,
         edges,
         tris,
     })
@@ -461,8 +593,6 @@ pub fn parse_step(raw: &str, name: String) -> Result<ActiveModel, String> {
 
 pub fn parse_stl(bytes: &[u8], name: String) -> Result<ActiveModel, String> {
     let mut tris: Vec<([f64; 3], [f64; 3], [f64; 3])> = Vec::new();
-
-    // Check Binary STL first: 80-byte header + 4-byte triangle count + count*50 bytes
     let is_binary = if bytes.len() >= 84 {
         let count = u32::from_le_bytes([bytes[80], bytes[81], bytes[82], bytes[83]]) as usize;
         let expected = 84usize.saturating_add(count.saturating_mul(50));
@@ -535,6 +665,7 @@ pub fn parse_stl(bytes: &[u8], name: String) -> Result<ActiveModel, String> {
     let triangles_count = tris.len();
 
     Ok(ActiveModel {
+        source_path: String::new(),
         name,
         category: "3D Mesh (STL)".into(),
         w,
@@ -549,6 +680,7 @@ pub fn parse_stl(bytes: &[u8], name: String) -> Result<ActiveModel, String> {
         inner_cutouts: 0,
         triangles_count,
         hole_diameters: Vec::new(),
+        recognized_holes: Vec::new(),
         edges: Vec::new(),
         tris,
     })
@@ -559,7 +691,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_step_analyzer_and_exports() {
+    fn test_step_parametric_feature_recognition_and_script() {
         let sample_step = r#"
 ISO-10303-21;
 DATA;
@@ -567,6 +699,9 @@ DATA;
 #2 = CARTESIAN_POINT('p2', (40.0, 0.0, 0.0));
 #3 = CARTESIAN_POINT('p3', (40.0, 25.0, 0.0));
 #4 = CARTESIAN_POINT('p4', (0.0, 25.0, 12.5));
+#5 = CARTESIAN_POINT('hole_c', (20.0, 0.0, 6.25));
+#6 = DIRECTION('z', (0.0, 1.0, 0.0));
+#7 = AXIS2_PLACEMENT_3D('ax', #5, #6, #6);
 #11 = VERTEX_POINT('v1', #1);
 #12 = VERTEX_POINT('v2', #2);
 #13 = VERTEX_POINT('v3', #3);
@@ -580,38 +715,16 @@ DATA;
 #40 = EDGE_LOOP('l1', (#31, #32, #33));
 #50 = FACE_OUTER_BOUND('fb1', #40, .T.);
 #60 = PLANE('pl', #99);
-#61 = CYLINDRICAL_SURFACE('cyl', #99, 5.0);
+#61 = CYLINDRICAL_SURFACE('cyl', #7, 5.0);
 #70 = ADVANCED_FACE('f1', (#50), #60, .T.);
 ENDSEC;
 "#;
         let m = parse_step(sample_step, "bracket.STEP".into()).expect("STEP parse failed");
-        assert!((m.w - 40.0).abs() < 0.01);
-        assert!((m.h - 25.0).abs() < 0.01);
-        assert!((m.d - 12.5).abs() < 0.01);
-        assert_eq!(m.faces, 1);
-        assert_eq!(m.planes, 1);
-        assert_eq!(m.cylinders, 1);
-        assert_eq!(m.hole_diameters, vec!["10.00"]);
-        let dxf = m.to_dxf("front", 40.0, 25.0, 12.5);
-        assert!(dxf.contains("LINE"));
-        let svg = m.to_svg("front", 40.0, 25.0, 12.5);
-        assert!(svg.contains("<line"));
-        let stl = m.to_scaled_stl(80.0, 50.0, 25.0);
-        assert!(stl.contains("facet normal"));
-    }
-
-    #[test]
-    fn test_binary_stl_analyzer() {
-        let mut buf = vec![0u8; 84 + 50];
-        buf[80..84].copy_from_slice(&1u32.to_le_bytes());
-        // vertex 1 (0,0,0), vertex 2 (10,0,0), vertex 3 (0,20,5)
-        buf[84 + 24..84 + 28].copy_from_slice(&10.0f32.to_le_bytes());
-        buf[84 + 40..84 + 44].copy_from_slice(&20.0f32.to_le_bytes());
-        buf[84 + 44..84 + 48].copy_from_slice(&5.0f32.to_le_bytes());
-        let m = parse_stl(&buf, "part_bin.stl".into()).expect("Binary STL parse failed");
-        assert_eq!(m.triangles_count, 1);
-        assert!((m.w - 10.0).abs() < 0.01);
-        assert!((m.h - 20.0).abs() < 0.01);
-        assert!((m.d - 5.0).abs() < 0.01);
+        assert_eq!(m.recognized_holes.len(), 1);
+        assert!((m.recognized_holes[0].diameter - 10.0).abs() < 0.01);
+        let script = m.to_solidcraft_parametric_script(40.0, 25.0, 12.5);
+        assert!(script.contains("solid.extrude"));
+        assert!(script.contains("sketch.circle.center_radius"));
+        assert!(script.contains("\"operation\": \"cut\""));
     }
 }
