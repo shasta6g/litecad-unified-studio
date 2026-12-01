@@ -605,7 +605,7 @@ fn main() {
     let shell_url = format!("file:///{}", shell_path.to_string_lossy().replace('\\', "/"));
 
     let ipc_proxy = proxy.clone();
-    let webview = WebViewBuilder::new_with_web_context(&mut web_context)
+    let webview = WebViewBuilder::with_web_context(&mut web_context)
         .with_url(&shell_url)
         .with_ipc_handler(move |req| {
             let _ = ipc_proxy.send_event(UserEvent::Ipc(req.body().to_string()));
