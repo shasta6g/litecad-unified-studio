@@ -645,14 +645,15 @@ impl AppState {
         let Some(exe) = self.find_engine_exe(engine) else {
             return;
         };
-        let target_arg = if engine == "GridCraft" && file_arg.is_none() {
+        let no_explicit_file = file_arg.is_none();
+        let target_arg = if engine == "GridCraft" && no_explicit_file {
             self.ensure_project_ready(&self.active_project);
             Some(self.bom_file())
         } else {
             file_arg
         };
 
-        if target_arg.is_none() || (engine == "GridCraft" && file_arg.is_none()) {
+        if target_arg.is_none() || (engine == "GridCraft" && no_explicit_file) {
             let mut already_alive = false;
             if let Some(slot) = self.docked.get_mut(engine) {
                 if !slot.hwnd.is_null() && unsafe { IsWindow(slot.hwnd) != 0 } {
