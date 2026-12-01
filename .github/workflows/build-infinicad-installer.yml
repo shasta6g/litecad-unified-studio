@@ -159,8 +159,13 @@ jobs:
           $pApp = Start-Process -FilePath "$testDir\InfiniCAD.exe" -PassThru
           Start-Sleep -Seconds 10
           if ($pApp.HasExited) { $cl = Join-Path $env:LOCALAPPDATA "InfiniCAD\crash.log"; if (Test-Path $cl) { Write-Host "CRASH_LOG:" (Get-Content $cl -Raw) }; throw "Pure Rust InfiniCAD.exe crashed on startup! ExitCode=$($pApp.ExitCode)" }
-          $runningSC = Get-Process -Name "solidcraft" -ErrorAction SilentlyContinue
-          if (-not $runningSC) { throw "InfiniCAD did not auto-launch bundled SolidCraft!" }
+          Start-Sleep -Seconds 4
+          foreach ($pname in @("solidcraft", "cadcraft", "orca-slicer", "gridcraft")) {
+              if (-not (Get-Process -Name $pname -ErrorAction SilentlyContinue)) {
+                  throw "InfiniCAD did not auto-launch bundled engine on startup: $pname"
+              }
+          }
+          Write-Host "All 4 native engines verified pre-loaded on startup (SolidCraft active + CADCraft/OrcaSlicer/GridCraft sleeping)!" -ForegroundColor Green
           $projDir = Join-Path $env:USERPROFILE "Documents\InfiniCAD\Projects\Default_Project"
           foreach ($pf in @("infinicad_project.json", "BOM.csv", "sticky_notes.json")) {
               if (-not (Test-Path (Join-Path $projDir $pf))) { throw "InfiniCAD did not auto-create project file: $pf" }

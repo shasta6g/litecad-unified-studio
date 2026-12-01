@@ -47,6 +47,7 @@ enum UserEvent {
     NotesIpc(String),
     VecIpc(String),
     SyncDocked(bool),
+    PreloadComplete(String, isize),
 }
 
 struct DockSlot {
@@ -651,14 +652,22 @@ impl AppState {
             file_arg
         };
 
-        if target_arg.is_none() {
-            if let Some(slot) = self.docked.get(engine) {
+        if target_arg.is_none() || (engine == "GridCraft" && file_arg.is_none()) {
+            let mut already_alive = false;
+            if let Some(slot) = self.docked.get_mut(engine) {
                 if !slot.hwnd.is_null() && unsafe { IsWindow(slot.hwnd) != 0 } {
-                    self.active_tab = engine.to_string();
-                    self.hide_all_except(engine);
-                    self.sync_active_docked(true);
-                    return;
+                    already_alive = true;
+                } else if let Some(child) = slot.child.as_mut() {
+                    if let Ok(None) = child.try_wait() {
+                        already_alive = true;
+                    }
                 }
+            }
+            if already_alive {
+                self.active_tab = engine.to_string();
+                self.hide_all_except(engine);
+                self.sync_active_docked(true);
+                return;
             }
         }
 
@@ -747,6 +756,59 @@ impl AppState {
             self.active_tab = engine.to_string();
             self.hide_all_except(engine);
             self.sync_active_docked(true);
+        }
+    }
+
+    fn preload_background_engines(&mut self, proxy: EventLoopProxy<UserEvent>) {
+        let main_hwnd_raw = self.main_hwnd as isize;
+        for eng in ["CADCraft", "OrcaSlicer", "GridCraft"] {
+            let Some(exe) = self.find_engine_exe(eng) else { continue; };
+            let target_arg = if eng == "GridCraft" {
+                self.ensure_project_ready(&self.active_project);
+                Some(self.bom_file())
+            } else {
+                None
+            };
+
+            let mut cmd = Command::new(&exe);
+            if let Some(parent) = exe.parent() {
+                cmd.current_dir(parent);
+            }
+            if let Some(arg) = &target_arg {
+                cmd.arg(arg);
+            }
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+
+            if let Ok(child) = cmd.spawn() {
+                let pid = child.id();
+                let stem = exe.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
+                if let Some(slot) = self.docked.get_mut(eng) {
+                    slot.child = Some(child);
+                    slot.hwnd = std::ptr::null_mut();
+                    slot.last_rect = (0, 0, 0, 0);
+                    Self::set_slot_priority(slot, IDLE_PRIORITY_CLASS);
+                }
+                let eng_name = eng.to_string();
+                let p_clone = proxy.clone();
+                std::thread::spawn(move || {
+                    let main_h = main_hwnd_raw as HWND;
+                    let start = Instant::now();
+                    while start.elapsed() < Duration::from_secs(20) {
+                        let h = find_main_window(pid, &stem, main_h);
+                        if !h.is_null() {
+                            unsafe {
+                                attach_window_inside(h, main_h);
+                                ShowWindow(h, SW_MINIMIZE);
+                                ShowWindow(h, SW_HIDE);
+                            }
+                            let _ = p_clone.send_event(UserEvent::PreloadComplete(eng_name, h as isize));
+                            return;
+                        }
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                });
+            }
         }
     }
 
@@ -1160,12 +1222,29 @@ fn main() {
                     st.sync_active_docked(true);
                 }
             }
+            Event::UserEvent(UserEvent::PreloadComplete(eng, hwnd_raw)) => {
+                if let Ok(mut st) = state.lock() {
+                    let h = hwnd_raw as HWND;
+                    if let Some(slot) = st.docked.get_mut(&eng) {
+                        slot.hwnd = h;
+                        slot.last_rect = (0, 0, 0, 0);
+                    }
+                    if st.active_tab == eng {
+                        st.sync_active_docked(true);
+                    } else {
+                        st.hide_all_except(&st.active_tab.clone());
+                    }
+                    let s = st.status_json();
+                    send_js(&webview, &s);
+                }
+            }
             Event::UserEvent(UserEvent::SyncDocked(force)) => {
                 if let Ok(mut st) = state.lock() {
                     if !initial_launched {
                         initial_launched = true;
                         let status = st.status_json();
                         send_js(&webview, &status);
+                        st.preload_background_engines(proxy.clone());
                         if st.find_engine_exe("SolidCraft").is_some() {
                             st.launch_or_dock("SolidCraft", None);
                         }
