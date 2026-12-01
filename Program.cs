@@ -32,6 +32,13 @@ sealed class InfiniCADUnifiedForm : Form
 {
     // True In-App Owned Borderless Containment (zero taskbar clutter, locked Z-order, zero SetParent GPU deadlocks)
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+    private delegate void WinEventDelegate(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
+
+    [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr hmodWinEventProc, WinEventDelegate lpfnWinEventProc, uint idProcess, uint idThread, uint dwFlags);
+    [DllImport("user32.dll")] static extern bool UnhookWinEvent(IntPtr hWinEventHook);
+    private const uint EVENT_OBJECT_SHOW = 0x8002;
+    private const uint WINEVENT_OUTOFCONTEXT = 0x0000;
+    private const int OBJID_WINDOW = 0;
 
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
@@ -205,6 +212,7 @@ sealed class InfiniCADUnifiedForm : Form
 
         HandleCreated += (_, _) => { try { int v = 1; DwmSetWindowAttribute(Handle, 20, ref v, sizeof(int)); } catch { } };
         Load += OnFormLoad;
+        Shown += OnFormShown;
         Move += (_, _) => SyncActiveDockedWindow(force: false);
         LocationChanged += (_, _) => SyncActiveDockedWindow(force: false);
         SizeChanged += (_, _) => { if (WindowState == FormWindowState.Minimized) HideAllDockedExcept(""); else SyncActiveDockedWindow(force: true); };
@@ -286,12 +294,18 @@ sealed class InfiniCADUnifiedForm : Form
             var sidebarHtml = ResolveAsset("sidebar.html");
             if (File.Exists(sidebarHtml)) _sidebarWeb.CoreWebView2.Navigate(new Uri(sidebarHtml).AbsoluteUri);
 
-            if (FindEngineExe("SolidCraft") != null) await EnsureDockedEngineAsync("SolidCraft", null);
+
         }
         catch (Exception ex)
         {
             MessageBox.Show($"Startup error: {ex.Message}", "InfiniCAD", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
+    }
+
+    private async void OnFormShown(object? sender, EventArgs e)
+    {
+        if (FindEngineExe("SolidCraft") != null)
+            await EnsureDockedEngineAsync("SolidCraft", null);
     }
 
     private void LoadSettings()
@@ -324,7 +338,8 @@ sealed class InfiniCADUnifiedForm : Form
         var psi = new ProcessStartInfo(exe, string.IsNullOrEmpty(fileArg) ? "" : $"\"{fileArg}\"")
         {
             WorkingDirectory = Path.GetDirectoryName(exe) ?? "",
-            UseShellExecute = false
+            UseShellExecute = false,
+            WindowStyle = ProcessWindowStyle.Hidden
         };
         if (engine == "SolidCraft")
         {
@@ -503,11 +518,33 @@ sealed class InfiniCADUnifiedForm : Form
 
             var exeNoExt = Path.GetFileNameWithoutExtension(exe);
             IntPtr hwnd = IntPtr.Zero;
-            for (int i = 0; i < 150 && hwnd == IntPtr.Zero; i++)
+            WinEventDelegate hookProc = (_, _, h, idObj, _, _, _) =>
             {
-                await Task.Delay(120);
-                if (proc.HasExited) break;
-                hwnd = FindMainWindowForProcess(proc, exeNoExt);
+                if (hwnd != IntPtr.Zero || idObj != OBJID_WINDOW || h == IntPtr.Zero || h == this.Handle) return;
+                if (!GetWindowRect(h, out var rc)) return;
+                if ((rc.Right - rc.Left) >= 320 && (rc.Bottom - rc.Top) >= 220)
+                {
+                    hwnd = h;
+                    AttachWindowInsideInfiniCAD(h);
+                    var pt = slot.Host.PointToScreen(Point.Empty);
+                    SetWindowPos(h, IntPtr.Zero, pt.X, pt.Y, Math.Max(100, slot.Host.Width), Math.Max(100, slot.Host.Height), SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_NOZORDER);
+                }
+            };
+            IntPtr hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, IntPtr.Zero, hookProc, (uint)proc.Id, 0, WINEVENT_OUTOFCONTEXT);
+            try
+            {
+                for (int i = 0; i < 1200 && hwnd == IntPtr.Zero; i++)
+                {
+                    await Task.Delay(15);
+                    if (proc.HasExited) break;
+                    var found = FindMainWindowForProcess(proc, exeNoExt);
+                    if (found != IntPtr.Zero) hwnd = found;
+                }
+            }
+            finally
+            {
+                if (hook != IntPtr.Zero) UnhookWinEvent(hook);
+                GC.KeepAlive(hookProc);
             }
             if (hwnd != IntPtr.Zero)
             {
