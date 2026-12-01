@@ -1,0 +1,813 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use tao::dpi::LogicalSize;
+use tao::event::{Event, WindowEvent};
+use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
+use tao::platform::windows::WindowExtWindows;
+use tao::window::WindowBuilder;
+use wry::{WebContext, WebViewBuilder};
+
+use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
+use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetClientRect, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
+    IsIconic, IsWindow, IsWindowVisible, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    GWLP_HWNDPARENT, GWL_EXSTYLE, GWL_STYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER,
+    SW_HIDE, SW_SHOWNOACTIVATE, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX,
+    WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
+};
+
+const TOP_BAR_H: i32 = 46;
+const SIDEBAR_EXPANDED_W: i32 = 316;
+const SIDEBAR_COLLAPSED_W: i32 = 42;
+const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+
+#[derive(Debug, Clone)]
+enum UserEvent {
+    Ipc(String),
+    SyncDocked(bool),
+}
+
+struct DockSlot {
+    child: Option<Child>,
+    hwnd: HWND,
+    last_rect: (i32, i32, i32, i32),
+}
+
+impl Default for DockSlot {
+    fn default() -> Self {
+        Self {
+            child: None,
+            hwnd: std::ptr::null_mut(),
+            last_rect: (0, 0, 0, 0),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct Settings {
+    sc_renderer: Option<String>,
+}
+
+struct AppState {
+    main_hwnd: HWND,
+    app_dir: PathBuf,
+    workspace_dir: PathBuf,
+    local_engines_dir: PathBuf,
+    settings_file: PathBuf,
+    bom_file: PathBuf,
+    active_tab: String,
+    sidebar_collapsed: bool,
+    sc_renderer: String,
+    docked: HashMap<String, DockSlot>,
+}
+
+impl AppState {
+    fn new(main_hwnd: HWND) -> Self {
+        let app_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+            .unwrap_or_else(|| PathBuf::from("."));
+
+        let user_profile = std::env::var("USERPROFILE").unwrap_or_else(|_| ".".into());
+        let local_app = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into());
+
+        let workspace_dir = PathBuf::from(&user_profile)
+            .join("Documents")
+            .join("InfiniCAD")
+            .join("Workspace");
+        let local_engines_dir = PathBuf::from(&local_app).join("InfiniCAD").join("engines");
+        let settings_file = PathBuf::from(&local_app).join("InfiniCAD").join("settings.json");
+        let bom_file = workspace_dir.join("InfiniCAD_BOM.csv");
+
+        let _ = fs::create_dir_all(&workspace_dir);
+        let _ = fs::create_dir_all(&local_engines_dir);
+
+        let mut sc_renderer = "cpu".to_string();
+        if let Ok(txt) = fs::read_to_string(&settings_file) {
+            if let Ok(s) = serde_json::from_str::<Settings>(&txt) {
+                if let Some(r) = s.sc_renderer {
+                    if matches!(r.as_str(), "cpu" | "vulkan" | "dx12") {
+                        sc_renderer = r;
+                    }
+                }
+            }
+        }
+
+        let mut docked = HashMap::new();
+        for eng in ["SolidCraft", "CADCraft", "OrcaSlicer", "GridCraft"] {
+            docked.insert(eng.to_string(), DockSlot::default());
+        }
+
+        let state = Self {
+            main_hwnd,
+            app_dir,
+            workspace_dir,
+            local_engines_dir,
+            settings_file,
+            bom_file,
+            active_tab: "SolidCraft".to_string(),
+            sidebar_collapsed: false,
+            sc_renderer,
+            docked,
+        };
+        state.ensure_bom_exists();
+        state
+    }
+
+    fn save_settings(&self) {
+        if let Some(p) = self.settings_file.parent() {
+            let _ = fs::create_dir_all(p);
+        }
+        let s = Settings {
+            sc_renderer: Some(self.sc_renderer.clone()),
+        };
+        if let Ok(txt) = serde_json::to_string_pretty(&s) {
+            let _ = fs::write(&self.settings_file, txt);
+        }
+    }
+
+    fn ensure_bom_exists(&self) {
+        if !self.bom_file.exists() {
+            let header = "Part Name,Category,Dimensions (mm),Features / Faces,Qty,Material,Unit Cost ($),Total ($),Supplier / Notes,Last Updated\n";
+            let _ = fs::write(&self.bom_file, header);
+        }
+    }
+
+    fn upsert_bom_item(&self, name: &str, category: &str, dims: &str, feats: &str) -> usize {
+        self.ensure_bom_exists();
+        let existing = fs::read_to_string(&self.bom_file).unwrap_or_default();
+        let mut lines: Vec<String> = existing.lines().map(|l| l.to_string()).collect();
+        if lines.is_empty() {
+            lines.push("Part Name,Category,Dimensions (mm),Features / Faces,Qty,Material,Unit Cost ($),Total ($),Supplier / Notes,Last Updated".into());
+        }
+
+        let now_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let stamp = format!("t-{}", now_secs);
+        let esc = |s: &str| {
+            if s.contains(',') || s.contains('"') {
+                format!("\"{}\"", s.replace('"', "\"\""))
+            } else {
+                s.to_string()
+            }
+        };
+
+        let mut updated = false;
+        for idx in 1..lines.len() {
+            let cols = parse_csv_line(&lines[idx]);
+            if let Some(first) = cols.first() {
+                if first.eq_ignore_ascii_case(name) {
+                    // Preserve user's manual edits to Qty, Material, Unit Cost, Total, Supplier/Notes!
+                    let qty = cols.get(4).cloned().unwrap_or_else(|| "1".into());
+                    let mat = cols.get(5).cloned().unwrap_or_else(|| "PLA / Aluminum".into());
+                    let cost = cols.get(6).cloned().unwrap_or_else(|| "0.00".into());
+                    let total = cols.get(7).cloned().unwrap_or_else(|| format!("=E{}*G{}", idx + 1, idx + 1));
+                    let notes = cols.get(8).cloned().unwrap_or_default();
+                    lines[idx] = format!(
+                        "{},{},{},{},{},{},{},{},{},{}",
+                        esc(name), esc(category), esc(dims), esc(feats),
+                        esc(&qty), esc(&mat), esc(&cost), esc(&total), esc(&notes), esc(&stamp)
+                    );
+                    updated = true;
+                    break;
+                }
+            }
+        }
+
+        if !updated {
+            let row_num = lines.len() + 1;
+            lines.push(format!(
+                "{},{},{},{},1,PLA / Aluminum,0.00,=E{}*G{},Auto-synced from InfiniCAD,{}",
+                esc(name), esc(category), esc(dims), esc(feats), row_num, row_num, esc(&stamp)
+            ));
+        }
+
+        let _ = fs::write(&self.bom_file, lines.join("\n") + "\n");
+        lines.len().saturating_sub(1)
+    }
+
+    fn count_bom_rows(&self) -> usize {
+        fs::read_to_string(&self.bom_file)
+            .map(|t| t.lines().count().saturating_sub(1))
+            .unwrap_or(0)
+    }
+
+    fn find_engine_exe(&self, engine: &str) -> Option<PathBuf> {
+        let exe_name = match engine {
+            "SolidCraft" => "solidcraft.exe",
+            "CADCraft" => "cadcraft.exe",
+            "OrcaSlicer" => "orca-slicer.exe",
+            "GridCraft" => "gridcraft.exe",
+            _ => return None,
+        };
+        let eng_lower = engine.to_lowercase();
+        let search_roots = [
+            self.app_dir.join("engines").join(&eng_lower),
+            self.local_engines_dir.join(&eng_lower),
+        ];
+        for root in &search_roots {
+            if let Some(hit) = find_file_recursive(root, exe_name) {
+                return Some(hit);
+            }
+        }
+
+        let pf = std::env::var("ProgramFiles").unwrap_or_default();
+        let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
+        let fallbacks = [
+            PathBuf::from(&pf).join(engine).join(exe_name),
+            PathBuf::from(&local).join("Programs").join(engine).join(exe_name),
+            PathBuf::from(&local).join(engine).join(exe_name),
+        ];
+        fallbacks.into_iter().find(|p| p.exists())
+    }
+
+    fn hide_all_except(&self, active: &str) {
+        unsafe {
+            for (name, slot) in &self.docked {
+                if name != active && !slot.hwnd.is_null() && IsWindow(slot.hwnd) != 0 {
+                    ShowWindow(slot.hwnd, SW_HIDE);
+                }
+            }
+        }
+    }
+
+    fn compute_viewport_screen_rect(&self) -> Option<(i32, i32, i32, i32)> {
+        unsafe {
+            if IsIconic(self.main_hwnd) != 0 || IsWindowVisible(self.main_hwnd) == 0 {
+                return None;
+            }
+            let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            if GetClientRect(self.main_hwnd, &mut rc) == 0 {
+                return None;
+            }
+            let mut pt = POINT { x: 0, y: TOP_BAR_H };
+            ClientToScreen(self.main_hwnd, &mut pt);
+            let sb_w = if self.sidebar_collapsed { SIDEBAR_COLLAPSED_W } else { SIDEBAR_EXPANDED_W };
+            let w = (rc.right - rc.left) - sb_w;
+            let h = (rc.bottom - rc.top) - TOP_BAR_H;
+            if w < 100 || h < 100 {
+                return None;
+            }
+            Some((pt.x, pt.y, w, h))
+        }
+    }
+
+    fn sync_active_docked(&mut self, force: bool) {
+        let cur = self.active_tab.clone();
+        let Some((x, y, w, h)) = self.compute_viewport_screen_rect() else {
+            self.hide_all_except("");
+            return;
+        };
+
+        let exe_opt = self.find_engine_exe(&cur);
+        let main_hwnd = self.main_hwnd;
+        let Some(slot) = self.docked.get_mut(&cur) else {
+            return;
+        };
+
+        unsafe {
+            // Re-discover window if process is alive and previous handle was a splash screen
+            if (slot.hwnd.is_null() || IsWindow(slot.hwnd) == 0) && slot.child.is_some() {
+                if let Some(child) = slot.child.as_mut() {
+                    if let Ok(None) = child.try_wait() {
+                        if let Some(exe) = exe_opt {
+                            let stem = exe.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+                            let found = find_main_window(child.id(), stem, main_hwnd);
+                            if !found.is_null() {
+                                attach_window_inside(found, main_hwnd);
+                                slot.hwnd = found;
+                                slot.last_rect = (0, 0, 0, 0);
+                            }
+                        }
+                    }
+                }
+            }
+
+            if slot.hwnd.is_null() || IsWindow(slot.hwnd) == 0 {
+                return;
+            }
+            if !force && slot.last_rect == (x, y, w, h) && IsWindowVisible(slot.hwnd) != 0 {
+                return;
+            }
+            slot.last_rect = (x, y, w, h);
+            SetWindowPos(
+                slot.hwnd,
+                std::ptr::null_mut(),
+                x,
+                y,
+                w,
+                h,
+                SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_NOZORDER,
+            );
+            ShowWindow(slot.hwnd, SW_SHOWNOACTIVATE);
+        }
+    }
+
+    fn launch_or_dock(&mut self, engine: &str, file_arg: Option<PathBuf>) {
+        let Some(exe) = self.find_engine_exe(engine) else {
+            return;
+        };
+        let target_arg = if engine == "GridCraft" && file_arg.is_none() {
+            self.ensure_bom_exists();
+            Some(self.bom_file.clone())
+        } else {
+            file_arg
+        };
+
+        // If already running without a new file arg, just show & sync
+        if target_arg.is_none() {
+            if let Some(slot) = self.docked.get(engine) {
+                if !slot.hwnd.is_null() && unsafe { IsWindow(slot.hwnd) != 0 } {
+                    self.active_tab = engine.to_string();
+                    self.hide_all_except(engine);
+                    self.sync_active_docked(true);
+                    return;
+                }
+            }
+        }
+
+        // If reloading GridCraft with updated BOM, cleanly restart it so it reads fresh CSV
+        if engine == "GridCraft" {
+            if let Some(slot) = self.docked.get_mut("GridCraft") {
+                if let Some(mut c) = slot.child.take() {
+                    let _ = c.kill();
+                }
+                slot.hwnd = std::ptr::null_mut();
+                slot.last_rect = (0, 0, 0, 0);
+            }
+        }
+
+        let mut cmd = Command::new(&exe);
+        if let Some(parent) = exe.parent() {
+            cmd.current_dir(parent);
+        }
+        if let Some(arg) = &target_arg {
+            cmd.arg(arg);
+        }
+        if engine == "SolidCraft" {
+            cmd.env("SOLIDCRAFT_WINDOW_RUNNER", "eframe");
+            match self.sc_renderer.as_str() {
+                "cpu" => {
+                    cmd.env("SOLIDCRAFT_SAFE_MODE", "1");
+                    cmd.env("SOLIDCRAFT_RENDERER", "cpu");
+                    cmd.env("SOLIDCRAFT_GPU_PROBE", "off");
+                    cmd.env_remove("WGPU_BACKEND");
+                }
+                "vulkan" => {
+                    cmd.env_remove("SOLIDCRAFT_SAFE_MODE");
+                    cmd.env_remove("SOLIDCRAFT_RENDERER");
+                    cmd.env("WGPU_BACKEND", "vulkan");
+                }
+                "dx12" => {
+                    cmd.env_remove("SOLIDCRAFT_SAFE_MODE");
+                    cmd.env_remove("SOLIDCRAFT_RENDERER");
+                    cmd.env("WGPU_BACKEND", "dx12");
+                }
+                _ => {}
+            }
+        }
+        // Start without flashing a console window
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+
+        if let Ok(child) = cmd.spawn() {
+            let pid = child.id();
+            let stem = exe.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
+            let main_hwnd = self.main_hwnd;
+            let vp = self.compute_viewport_screen_rect();
+
+            // Tight 15ms capture loop so window is stripped, owned, and seated inside InfiniCAD immediately
+            let mut found = std::ptr::null_mut();
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_secs(12) {
+                let h = find_main_window(pid, &stem, main_hwnd);
+                if !h.is_null() {
+                    found = h;
+                    unsafe {
+                        attach_window_inside(h, main_hwnd);
+                        if let Some((x, y, w, hgt)) = vp {
+                            SetWindowPos(
+                                h,
+                                std::ptr::null_mut(),
+                                x,
+                                y,
+                                w,
+                                hgt,
+                                SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_NOZORDER,
+                            );
+                        }
+                        ShowWindow(h, SW_SHOWNOACTIVATE);
+                    }
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(15));
+            }
+
+            if let Some(slot) = self.docked.get_mut(engine) {
+                slot.child = Some(child);
+                slot.hwnd = found;
+                slot.last_rect = (0, 0, 0, 0);
+            }
+            self.active_tab = engine.to_string();
+            self.hide_all_except(engine);
+            self.sync_active_docked(true);
+        }
+    }
+
+    fn kill_all_engines(&mut self) {
+        for slot in self.docked.values_mut() {
+            if let Some(mut c) = slot.child.take() {
+                let _ = c.kill();
+            }
+        }
+    }
+
+    fn status_json(&self) -> String {
+        json!({
+            "type": "engineStatus",
+            "workspace": self.workspace_dir.to_string_lossy(),
+            "bomPath": self.bom_file.to_string_lossy(),
+            "bomRows": self.count_bom_rows(),
+            "scRenderer": self.sc_renderer,
+            "activeTab": self.active_tab,
+            "collapsed": self.sidebar_collapsed,
+            "engines": {
+                "SolidCraft": self.find_engine_exe("SolidCraft").map(|p| p.to_string_lossy().to_string()),
+                "CADCraft": self.find_engine_exe("CADCraft").map(|p| p.to_string_lossy().to_string()),
+                "OrcaSlicer": self.find_engine_exe("OrcaSlicer").map(|p| p.to_string_lossy().to_string()),
+                "GridCraft": self.find_engine_exe("GridCraft").map(|p| p.to_string_lossy().to_string()),
+            }
+        })
+        .to_string()
+    }
+}
+
+fn parse_csv_line(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '"' {
+            if in_quotes && chars.peek() == Some(&'"') {
+                cur.push('"');
+                chars.next();
+            } else {
+                in_quotes = !in_quotes;
+            }
+        } else if c == ',' && !in_quotes {
+            out.push(cur.clone());
+            cur.clear();
+        } else {
+            cur.push(c);
+        }
+    }
+    out.push(cur);
+    out
+}
+
+fn find_file_recursive(dir: &Path, target_lower: &str) -> Option<PathBuf> {
+    if !dir.exists() {
+        return None;
+    }
+    let entries = fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            if let Some(found) = find_file_recursive(&p, target_lower) {
+                return Some(found);
+            }
+        } else if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+            let nl = name.to_lowercase();
+            if nl == target_lower.to_lowercase() && !nl.contains("cli") {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+struct EnumCtx {
+    pids: HashSet<u32>,
+    main_hwnd: HWND,
+    best_hwnd: HWND,
+    best_area: i64,
+}
+
+unsafe extern "system" fn enum_windows_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let ctx = &mut *(lparam as *mut EnumCtx);
+    if hwnd == ctx.main_hwnd || IsWindowVisible(hwnd) == 0 {
+        return 1;
+    }
+    let mut pid: u32 = 0;
+    GetWindowThreadProcessId(hwnd, &mut pid);
+    if !ctx.pids.contains(&pid) {
+        return 1;
+    }
+    let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    if GetWindowRect(hwnd, &mut rc) == 0 {
+        return 1;
+    }
+    let w = (rc.right - rc.left) as i64;
+    let h = (rc.bottom - rc.top) as i64;
+    if w >= 300 && h >= 200 && w * h > ctx.best_area {
+        ctx.best_area = w * h;
+        ctx.best_hwnd = hwnd;
+    }
+    1
+}
+
+fn find_main_window(root_pid: u32, _exe_stem: &str, main_hwnd: HWND) -> HWND {
+    let mut pids = HashSet::new();
+    pids.insert(root_pid);
+    let mut ctx = EnumCtx {
+        pids,
+        main_hwnd,
+        best_hwnd: std::ptr::null_mut(),
+        best_area: 0,
+    };
+    unsafe {
+        EnumWindows(Some(enum_windows_cb), &mut ctx as *mut EnumCtx as LPARAM);
+    }
+    ctx.best_hwnd
+}
+
+unsafe fn attach_window_inside(hwnd: HWND, owner_hwnd: HWND) {
+    let mut style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    style &= !((WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU) as isize);
+    SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+
+    let mut ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    ex = (ex & !(WS_EX_APPWINDOW as isize)) | (WS_EX_TOOLWINDOW as isize);
+    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
+
+    SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner_hwnd as isize);
+}
+
+fn resolve_asset(app_dir: &Path, name: &str) -> PathBuf {
+    let p = app_dir.join("assets").join(name);
+    if p.exists() {
+        p
+    } else {
+        app_dir.join(name)
+    }
+}
+
+fn send_js(webview: &wry::WebView, json_str: &str) {
+    let escaped = serde_json::to_string(json_str).unwrap_or_else(|_| "\"{}\"".into());
+    let script = format!("window.__onNativeMessage && window.__onNativeMessage(JSON.parse({}));", escaped);
+    let _ = webview.evaluate_script(&script);
+}
+
+fn main() {
+    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let proxy: EventLoopProxy<UserEvent> = event_loop.create_proxy();
+
+    let window = WindowBuilder::new()
+        .with_title("InfiniCAD v0.2-beta (Rust) — SolidCraft · CADCraft · OrcaSlicer · GridCraft")
+        .with_inner_size(LogicalSize::new(1560.0, 950.0))
+        .build(&event_loop)
+        .expect("Failed to create InfiniCAD window");
+
+    let main_hwnd = window.hwnd() as HWND;
+    unsafe {
+        let dark: i32 = 1;
+        let _ = DwmSetWindowAttribute(
+            main_hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            &dark as *const i32 as *const _,
+            std::mem::size_of::<i32>() as u32,
+        );
+    }
+
+    let state = Arc::new(Mutex::new(AppState::new(main_hwnd)));
+    let app_dir = state.lock().unwrap().app_dir.clone();
+    let local_app = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into());
+    let wv_data = PathBuf::from(&local_app).join("InfiniCAD").join("WebView2");
+    let _ = fs::create_dir_all(&wv_data);
+
+    let mut web_context = WebContext::new(Some(wv_data));
+    let shell_path = resolve_asset(&app_dir, "shell.html");
+    let shell_url = format!("file:///{}", shell_path.to_string_lossy().replace('\\', "/"));
+
+    let ipc_proxy = proxy.clone();
+    let webview = WebViewBuilder::new_with_web_context(&mut web_context)
+        .with_url(&shell_url)
+        .with_ipc_handler(move |req| {
+            let _ = ipc_proxy.send_event(UserEvent::Ipc(req.body().to_string()));
+        })
+        .build(&window)
+        .expect("Failed to initialize WebView2 shell");
+
+    // Background 50ms sync ticker for smooth docked window tracking
+    let tick_proxy = proxy.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(50));
+        if tick_proxy.send_event(UserEvent::SyncDocked(false)).is_err() {
+            break;
+        }
+    });
+
+    let mut initial_launched = false;
+
+    event_loop.run(move |event, _, control_flow| {
+        *control_flow = ControlFlow::Wait;
+        match event {
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+                if let Ok(mut st) = state.lock() {
+                    st.kill_all_engines();
+                }
+                *control_flow = ControlFlow::Exit;
+            }
+            Event::WindowEvent { event: WindowEvent::Resized(_) | WindowEvent::Moved(_) | WindowEvent::Focused(true), .. } => {
+                if let Ok(mut st) = state.lock() {
+                    st.sync_active_docked(true);
+                }
+            }
+            Event::UserEvent(UserEvent::SyncDocked(force)) => {
+                if let Ok(mut st) = state.lock() {
+                    if !initial_launched {
+                        initial_launched = true;
+                        let status = st.status_json();
+                        send_js(&webview, &status);
+                        if st.find_engine_exe("SolidCraft").is_some() {
+                            st.launch_or_dock("SolidCraft", None);
+                        }
+                    } else {
+                        st.sync_active_docked(force);
+                    }
+                }
+            }
+            Event::UserEvent(UserEvent::Ipc(raw)) => {
+                let Ok(v) = serde_json::from_str::<Value>(&raw) else { return; };
+                let msg_type = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
+
+                match msg_type {
+                    "getStatus" | "shellReady" => {
+                        if let Ok(st) = state.lock() {
+                            let s = st.status_json();
+                            send_js(&webview, &s);
+                        }
+                    }
+                    "switchTab" => {
+                        let tab = v.get("tab").and_then(|t| t.as_str()).unwrap_or("SolidCraft").to_string();
+                        if let Ok(mut st) = state.lock() {
+                            st.active_tab = tab.clone();
+                            st.hide_all_except(&tab);
+                            if matches!(tab.as_str(), "SolidCraft" | "CADCraft" | "OrcaSlicer" | "GridCraft") {
+                                if st.find_engine_exe(&tab).is_some() {
+                                    st.launch_or_dock(&tab, None);
+                                }
+                            }
+                            let s = st.status_json();
+                            send_js(&webview, &s);
+                        }
+                    }
+                    "toggleSidebar" => {
+                        let collapsed = v.get("collapsed").and_then(|c| c.as_bool()).unwrap_or(false);
+                        if let Ok(mut st) = state.lock() {
+                            st.sidebar_collapsed = collapsed;
+                            st.sync_active_docked(true);
+                            let s = st.status_json();
+                            send_js(&webview, &s);
+                        }
+                    }
+                    "setScRenderer" => {
+                        let mode = v.get("mode").and_then(|m| m.as_str()).unwrap_or("cpu");
+                        if matches!(mode, "cpu" | "vulkan" | "dx12") {
+                            if let Ok(mut st) = state.lock() {
+                                st.sc_renderer = mode.to_string();
+                                st.save_settings();
+                                if let Some(slot) = st.docked.get_mut("SolidCraft") {
+                                    if let Some(mut c) = slot.child.take() {
+                                        let _ = c.kill();
+                                    }
+                                    slot.hwnd = std::ptr::null_mut();
+                                    slot.last_rect = (0, 0, 0, 0);
+                                }
+                                st.launch_or_dock("SolidCraft", None);
+                                let s = st.status_json();
+                                send_js(&webview, &s);
+                            }
+                        }
+                    }
+                    "syncBom" => {
+                        let name = v.get("name").and_then(|x| x.as_str()).unwrap_or("Part");
+                        let category = v.get("category").and_then(|x| x.as_str()).unwrap_or("3D Part");
+                        let dims = v.get("dims").and_then(|x| x.as_str()).unwrap_or("-");
+                        let feats = v.get("feats").and_then(|x| x.as_str()).unwrap_or("-");
+                        let open_grid = v.get("openGrid").and_then(|x| x.as_bool()).unwrap_or(false);
+                        if let Ok(mut st) = state.lock() {
+                            let rows = st.upsert_bom_item(name, category, dims, feats);
+                            if open_grid && st.find_engine_exe("GridCraft").is_some() {
+                                let bom_path = st.bom_file.clone();
+                                st.launch_or_dock("GridCraft", Some(bom_path));
+                            }
+                            let s = st.status_json();
+                            send_js(&webview, &s);
+                            let toast = json!({"type": "toast", "msg": format!("BOM updated ({} parts) — manual edits preserved", rows)}).to_string();
+                            send_js(&webview, &toast);
+                        }
+                    }
+                    "reloadBomInGridCraft" => {
+                        if let Ok(mut st) = state.lock() {
+                            let bom_path = st.bom_file.clone();
+                            st.launch_or_dock("GridCraft", Some(bom_path));
+                            let s = st.status_json();
+                            send_js(&webview, &s);
+                        }
+                    }
+                    "openWorkspace" => {
+                        if let Ok(st) = state.lock() {
+                            let _ = Command::new("explorer.exe").arg(&st.workspace_dir).spawn();
+                        }
+                    }
+                    "openModelDialog" => {
+                        if let Ok(st) = state.lock() {
+                            st.hide_all_except("");
+                        }
+                        if let Some(path) = rfd::FileDialog::new()
+                            .set_title("Load .STEP or .STL into InfiniCAD")
+                            .add_filter("3D CAD Models", &["step", "stp", "stl", "STEP", "STP", "STL"])
+                            .pick_file()
+                        {
+                            if let Ok(content) = fs::read_to_string(&path) {
+                                let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("model.step");
+                                let msg = json!({"type": "loadModelData", "filename": fname, "content": content}).to_string();
+                                send_js(&webview, &msg);
+                            }
+                        }
+                        if let Ok(mut st) = state.lock() {
+                            st.sync_active_docked(true);
+                        }
+                    }
+                    "openDxfDialog" => {
+                        if let Ok(st) = state.lock() {
+                            st.hide_all_except("");
+                        }
+                        if let Some(path) = rfd::FileDialog::new()
+                            .set_title("Open .DXF / .DWG in CADCraft")
+                            .add_filter("2D CAD Drawings", &["dxf", "dwg", "DXF", "DWG"])
+                            .pick_file()
+                        {
+                            if let Ok(mut st) = state.lock() {
+                                st.launch_or_dock("CADCraft", Some(path));
+                                let s = st.status_json();
+                                send_js(&webview, &s);
+                            }
+                        } else if let Ok(mut st) = state.lock() {
+                            st.sync_active_docked(true);
+                        }
+                    }
+                    "saveFile" => {
+                        let fname = v.get("filename").and_then(|x| x.as_str()).unwrap_or("export.txt");
+                        let content = v.get("content").and_then(|x| x.as_str()).unwrap_or("");
+                        if let Ok(st) = state.lock() {
+                            st.hide_all_except("");
+                        }
+                        if let Some(path) = rfd::FileDialog::new().set_file_name(fname).save_file() {
+                            let _ = fs::write(path, content);
+                        }
+                        if let Ok(mut st) = state.lock() {
+                            st.sync_active_docked(true);
+                        }
+                    }
+                    "launchEngine" => {
+                        let eng = v.get("engine").and_then(|x| x.as_str()).unwrap_or("");
+                        let fname = v.get("filename").and_then(|x| x.as_str());
+                        let content = v.get("content").and_then(|x| x.as_str());
+                        if let Ok(mut st) = state.lock() {
+                            let mut out_path = None;
+                            if let (Some(f), Some(c)) = (fname, content) {
+                                if !f.is_empty() && !c.is_empty() {
+                                    let p = st.workspace_dir.join(f);
+                                    let _ = fs::write(&p, c);
+                                    out_path = Some(p);
+                                }
+                            }
+                            st.launch_or_dock(eng, out_path);
+                            let s = st.status_json();
+                            send_js(&webview, &s);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    });
+}

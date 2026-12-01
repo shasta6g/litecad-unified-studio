@@ -1,10 +1,10 @@
 [Setup]
 AppName=InfiniCAD
-AppVersion=0.1-beta
+AppVersion=0.2-beta (Rust)
 AppPublisher=InfiniCAD Contributors
 DefaultDirName={autopf}\InfiniCAD
 DefaultGroupName=InfiniCAD
-UninstallDisplayName=InfiniCAD (SolidCraft + CADCraft + OrcaSlicer)
+UninstallDisplayName=InfiniCAD (SolidCraft + CADCraft + OrcaSlicer + GridCraft BOM)
 UninstallDisplayIcon={app}\InfiniCAD.exe
 SetupIconFile=assets\infinicad.ico
 WizardStyle=modern
@@ -25,9 +25,9 @@ ArchitecturesInstallIn64BitMode=x64compatible
 [Messages]
 SetupWindowTitle=InfiniCAD Setup
 WelcomeLabel1=Welcome to InfiniCAD
-WelcomeLabel2=Install the unified all-in-one CAD & 3D printing suite on Windows x64:%n%n  •  SolidCraft — Native 3D Parametric CAD%n  •  CADCraft — Native 2D DXF Drafting%n  •  OrcaSlicer — Native 3D Print Slicer%n  •  Liquid Glass Sidebar & Bridge Converters%n%nEverything installs together in one clean step with no extra downloads.
+WelcomeLabel2=Install the unified all-in-one CAD & 3D printing suite on Windows x64:%n%n  •  SolidCraft — Native 3D Parametric CAD%n  •  CADCraft — Native 2D DXF Drafting%n  •  OrcaSlicer — Native 3D Print Slicer%n  •  GridCraft — Native Auto-Updating & Editable BOM%n  •  Pure Rust Host · Liquid Glass Sidebar & Bridge%n%nEverything installs together in one clean step with no extra downloads.
 FinishedHeadingLabel=InfiniCAD is Ready
-FinishedLabel=InfiniCAD and all three native x64 engines (SolidCraft, CADCraft, and OrcaSlicer) have been installed together.%n%nClick Finish to launch InfiniCAD.
+FinishedLabel=InfiniCAD and all four native x64 engines (SolidCraft, CADCraft, OrcaSlicer, and GridCraft BOM) have been installed together.%n%nClick Finish to launch InfiniCAD.
 
 [Files]
 Source: "dist\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

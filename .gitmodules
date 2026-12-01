@@ -7,3 +7,6 @@
 [submodule "engines/orcaslicer"]
 	path = engines/orcaslicer
 	url = https://github.com/shasta6g/OrcaSlicer.git
+[submodule "engines/gridcraft"]
+	path = engines/gridcraft
+	url = https://github.com/storytold/gridcraft.git

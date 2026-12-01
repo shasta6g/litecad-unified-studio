@@ -1,0 +1,31 @@
+[package]
+name = "infinicad"
+version = "0.2.0-beta"
+edition = "2021"
+description = "InfiniCAD — Pure Rust Unified CAD, 2D Drafting, 3D Slicing & BOM Studio (SolidCraft + CADCraft + OrcaSlicer + GridCraft)"
+
+[[bin]]
+name = "InfiniCAD"
+path = "src/main.rs"
+
+[dependencies]
+tao = "0.30"
+wry = "0.47"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rfd = "0.15"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_Diagnostics_ToolHelp",
+] }
+
+[build-dependencies]
+winres = "0.1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

@@ -1,18 +1,18 @@
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
-Write-Host "=== InfiniCAD v0.1-beta — All-in-One Windows x64 Builder (InfiniCAD + SolidCraft + CADCraft + OrcaSlicer) ===" -ForegroundColor Cyan
+Write-Host "=== InfiniCAD v0.2-beta (Pure Rust) — All-in-One Windows x64 Builder ===" -ForegroundColor Cyan
 
 if (Test-Path "dist") { Remove-Item -Recurse -Force "dist" }
 if (Test-Path "installer") { Remove-Item -Recurse -Force "installer" }
 
-# 1. Build InfiniCAD Host (win-x64)
-dotnet publish InfiniCAD.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o dist
-if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
+# 1. Compile 100% Pure Rust InfiniCAD Host (Zero .NET!)
+Write-Host "Compiling Pure Rust InfiniCAD.exe (cargo build --release)..." -ForegroundColor Cyan
+cargo build --release
+if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed with exit code $LASTEXITCODE" }
 
-if (-not (Test-Path "dist\assets\index.html") -and (Test-Path "assets\index.html")) {
-    New-Item -ItemType Directory -Force -Path "dist\assets" | Out-Null
-    Copy-Item "assets\*" "dist\assets\" -Recurse -Force
-}
+New-Item -ItemType Directory -Force -Path "dist\assets" | Out-Null
+Copy-Item "target\release\InfiniCAD.exe" "dist\InfiniCAD.exe" -Force
+Copy-Item "assets\*" "dist\assets\" -Recurse -Force
 
 $headers = @{ "User-Agent" = "InfiniCAD-Builder" }
 if ($env:GITHUB_TOKEN) { $headers["Authorization"] = "Bearer $($env:GITHUB_TOKEN)" }
@@ -25,14 +25,16 @@ function Assert-PE64($exePath, $label) {
     Write-Host "  [OK] $label verified native x64: $exePath" -ForegroundColor Green
 }
 
+Assert-PE64 "dist\InfiniCAD.exe" "InfiniCAD (Pure Rust)"
+
 $tmpDir = Join-Path $env:TEMP "InfiniCAD_EngineDownloads"
 New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
 
-# 2. Bundle Full Native Windows x64 SolidCraft
-Write-Host "[1/3] Downloading & bundling full native x64 SolidCraft..." -ForegroundColor Yellow
+# 2. Bundle SolidCraft (Pure Rust 3D CAD)
+Write-Host "[1/4] Downloading & bundling native x64 SolidCraft..." -ForegroundColor Yellow
 $scRel = Invoke-RestMethod "https://api.github.com/repos/tangency-labs/solidcraft/releases/latest" -Headers $headers
 $scAsset = $scRel.assets | Where-Object { $_.name -eq "solidcraft-windows-x64-portable.zip" -or $_.name -match "^solidcraft-.*windows-x64-portable\.zip$" } | Select-Object -First 1
-if (-not $scAsset) { throw "Could not find SolidCraft Windows x64 portable zip in latest release" }
+if (-not $scAsset) { throw "SolidCraft x64 portable zip not found" }
 $scZip = Join-Path $tmpDir $scAsset.name
 Invoke-WebRequest $scAsset.browser_download_url -OutFile $scZip -Headers $headers
 $scDest = "dist\engines\solidcraft"
@@ -42,11 +44,11 @@ Remove-Item $scZip -Force
 $scExe = Get-ChildItem $scDest -Recurse -Filter "solidcraft.exe" | Where-Object { $_.Name -notmatch "cli" } | Select-Object -First 1 -ExpandProperty FullName
 Assert-PE64 $scExe "SolidCraft"
 
-# 3. Bundle Full Native Windows x64 CADCraft (replaces LibreCAD)
-Write-Host "[2/3] Downloading & bundling full native x64 CADCraft..." -ForegroundColor Yellow
+# 3. Bundle CADCraft (Pure Rust 2D CAD)
+Write-Host "[2/4] Downloading & bundling native x64 CADCraft..." -ForegroundColor Yellow
 $ccRel = Invoke-RestMethod "https://api.github.com/repos/storytold/cadcraft/releases/latest" -Headers $headers
 $ccAsset = $ccRel.assets | Where-Object { $_.name -match "^cadcraft-.*windows-x64-portable\.zip$" -or $_.name -eq "cadcraft-windows-x64-portable.zip" } | Select-Object -First 1
-if (-not $ccAsset) { throw "Could not find CADCraft Windows x64 portable zip in latest release" }
+if (-not $ccAsset) { throw "CADCraft x64 portable zip not found" }
 $ccZip = Join-Path $tmpDir $ccAsset.name
 Invoke-WebRequest $ccAsset.browser_download_url -OutFile $ccZip -Headers $headers
 $ccDest = "dist\engines\cadcraft"
@@ -56,11 +58,11 @@ Remove-Item $ccZip -Force
 $ccExe = Get-ChildItem $ccDest -Recurse -Filter "cadcraft.exe" | Where-Object { $_.Name -notmatch "cli" } | Select-Object -First 1 -ExpandProperty FullName
 Assert-PE64 $ccExe "CADCraft"
 
-# 4. Bundle Full Native Windows x64 OrcaSlicer
-Write-Host "[3/3] Downloading & bundling full native x64 OrcaSlicer..." -ForegroundColor Yellow
+# 4. Bundle OrcaSlicer (3D Print Slicer)
+Write-Host "[3/4] Downloading & bundling native x64 OrcaSlicer..." -ForegroundColor Yellow
 $orRel = Invoke-RestMethod "https://api.github.com/repos/OrcaSlicer/OrcaSlicer/releases/latest" -Headers $headers
 $orAsset = $orRel.assets | Where-Object { $_.name -match "Windows.*x64.*portable\.zip$" -and $_.name -notmatch "arm64" } | Select-Object -First 1
-if (-not $orAsset) { throw "Could not find OrcaSlicer Windows x64 portable zip in latest release" }
+if (-not $orAsset) { throw "OrcaSlicer x64 portable zip not found" }
 $orZip = Join-Path $tmpDir $orAsset.name
 Invoke-WebRequest $orAsset.browser_download_url -OutFile $orZip -Headers $headers
 $orDest = "dist\engines\orcaslicer"
@@ -70,10 +72,24 @@ Remove-Item $orZip -Force
 $orExe = Get-ChildItem $orDest -Recurse -Filter "orca-slicer.exe" | Select-Object -First 1 -ExpandProperty FullName
 Assert-PE64 $orExe "OrcaSlicer"
 
-# 5. Compile All-in-One InfiniCAD_Setup.exe via Inno Setup
+# 5. Bundle GridCraft (Pure Rust Auto-Updating & Editable BOM Spreadsheet)
+Write-Host "[4/4] Downloading & bundling native x64 GridCraft (BOM)..." -ForegroundColor Yellow
+$gcRel = Invoke-RestMethod "https://api.github.com/repos/storytold/gridcraft/releases/latest" -Headers $headers
+$gcAsset = $gcRel.assets | Where-Object { $_.name -match "^gridcraft-.*windows-x64-portable\.zip$" -or $_.name -eq "gridcraft-windows-x64-portable.zip" } | Select-Object -First 1
+if (-not $gcAsset) { throw "GridCraft x64 portable zip not found" }
+$gcZip = Join-Path $tmpDir $gcAsset.name
+Invoke-WebRequest $gcAsset.browser_download_url -OutFile $gcZip -Headers $headers
+$gcDest = "dist\engines\gridcraft"
+New-Item -ItemType Directory -Force -Path $gcDest | Out-Null
+& 7z x $gcZip "-o$gcDest" -y | Out-Null
+Remove-Item $gcZip -Force
+$gcExe = Get-ChildItem $gcDest -Recurse -Filter "gridcraft.exe" | Where-Object { $_.Name -notmatch "cli" } | Select-Object -First 1 -ExpandProperty FullName
+Assert-PE64 $gcExe "GridCraft"
+
+# 6. Compile All-in-One InfiniCAD_Setup.exe via Inno Setup
 Write-Host "Compiling All-in-One InfiniCAD_Setup.exe via Inno Setup..." -ForegroundColor Cyan
 $isccCmd = Get-Command iscc -ErrorAction SilentlyContinue
 $iscc = if ($isccCmd) { $isccCmd.Source } elseif (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") { "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" } elseif (Test-Path "${env:ProgramFiles}\Inno Setup 6\ISCC.exe") { "${env:ProgramFiles}\Inno Setup 6\ISCC.exe" } else { $null }
 if (-not $iscc) { throw "Inno Setup ISCC.exe not found" }
 & $iscc "InfiniCAD.iss"
-Write-Host ("Built All-in-One InfiniCAD_Setup.exe: {0:N2} MB" -f ((Get-Item "installer\InfiniCAD_Setup.exe").Length / 1MB)) -ForegroundColor Green
+Write-Host ("Built Pure Rust All-in-One InfiniCAD_Setup.exe: {0:N2} MB" -f ((Get-Item "installer\InfiniCAD_Setup.exe").Length / 1MB)) -ForegroundColor Green

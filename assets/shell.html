@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>InfiniCAD (Pure Rust)</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    :root {
+      --bg: #0b101b;
+      --glass: linear-gradient(145deg, rgba(255,255,255,0.095), rgba(255,255,255,0.025));
+      --border: rgba(255,255,255,0.16);
+      --hi: rgba(255,255,255,0.24);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; height: 100%; overflow: hidden;
+      background:
+        radial-gradient(circle at 18% 12%, rgba(56,189,248,0.16), transparent 42%),
+        radial-gradient(circle at 86% 85%, rgba(16,185,129,0.14), transparent 46%),
+        var(--bg);
+      color: var(--text);
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      user-select: none;
+    }
+    .mono { font-family: ui-monospace, Consolas, monospace; }
+    .hidden { display: none !important; }
+
+    /* TOP 46px LIQUID GLASS TAB BAR */
+    #topbar {
+      height: 46px; display: flex; align-items: center; justify-content: space-between;
+      padding: 0 12px; gap: 10px;
+      background: linear-gradient(180deg, rgba(20,29,46,0.92), rgba(11,16,27,0.96));
+      border-bottom: 1px solid rgba(255,255,255,0.12);
+    }
+    .brand { display: flex; align-items: center; gap: 8px; }
+    .brand img { width: 26px; height: 26px; border-radius: 7px; box-shadow: 0 2px 10px rgba(56,189,248,0.35); }
+    .brand-t { font-size: 13.5px; font-weight: 800; letter-spacing: -0.01em; }
+    .rust-pill { font-size: 9.5px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: rgba(249,115,22,0.2); border: 1px solid rgba(251,146,60,0.45); color: #fdba74; }
+
+    .tabs { display: flex; align-items: center; gap: 5px; }
+    .tab {
+      padding: 6px 14px; border-radius: 10px; font-size: 12px; font-weight: 600;
+      color: var(--muted); background: transparent; border: 1px solid transparent;
+      cursor: pointer; transition: all 0.14s ease; display: flex; align-items: center; gap: 6px;
+    }
+    .tab:hover { color: #fff; background: rgba(255,255,255,0.07); }
+    .tab.active {
+      color: #fff;
+      background: linear-gradient(135deg, rgba(56,189,248,0.28), rgba(99,102,241,0.18));
+      border-color: rgba(56,189,248,0.5);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.25);
+    }
+    .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+
+    /* MAIN WORKSPACE ROW */
+    #main-row { display: flex; height: calc(100vh - 46px); width: 100%; }
+    #viewport { flex: 1; position: relative; background: #0c111c; overflow: hidden; }
+    #nativePlaceholder {
+      position: absolute; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 12px; text-align: center; padding: 24px;
+    }
+
+    /* BRIDGE VIEW (TAB 5) */
+    #bridgeView { position: absolute; inset: 0; display: flex; flex-direction: column; }
+    #c3d { display: block; width: 100%; height: 100%; }
+    #imgOverlay {
+      position: absolute; inset: 0; background: rgba(11,16,27,0.96);
+      backdrop-filter: blur(18px); padding: 14px; display: flex; flex-direction: column; gap: 10px; z-index: 20;
+    }
+
+    /* COLLAPSIBLE LIQUID GLASS SIDEBAR */
+    #sidebar {
+      width: 316px; flex-shrink: 0; height: 100%;
+      border-left: 1px solid rgba(255,255,255,0.14);
+      background:
+        radial-gradient(circle at 85% 10%, rgba(56,189,248,0.18), transparent 45%),
+        radial-gradient(circle at 15% 85%, rgba(16,185,129,0.14), transparent 50%),
+        #0d1322;
+      transition: width 0.14s ease;
+    }
+    #sidebar.collapsed { width: 42px; }
+
+    .glass-card {
+      background: var(--glass);
+      backdrop-filter: blur(22px) saturate(180%);
+      border: 1px solid var(--border);
+      box-shadow: 0 8px 26px rgba(0,0,0,0.35), inset 0 1px 0 var(--hi);
+      border-radius: 14px; padding: 10px;
+    }
+    .glass-btn {
+      width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 8.5px 11px; border-radius: 11px;
+      border: 1px solid rgba(255,255,255,0.17);
+      background: linear-gradient(135deg, rgba(255,255,255,0.12), rgba(255,255,255,0.04));
+      box-shadow: 0 4px 14px rgba(0,0,0,0.22), inset 0 1px 0 rgba(255,255,255,0.22);
+      color: #fff; font-size: 11.5px; font-weight: 600; cursor: pointer; text-align: left;
+      transition: transform 0.12s ease, border-color 0.12s ease;
+    }
+    .glass-btn:hover { transform: translateY(-1px); border-color: rgba(255,255,255,0.34); }
+    .accent-sky { background: linear-gradient(135deg, rgba(14,165,233,0.42), rgba(2,132,199,0.22)); border-color: rgba(56,189,248,0.48); }
+    .accent-emerald { background: linear-gradient(135deg, rgba(16,185,129,0.40), rgba(5,150,105,0.20)); border-color: rgba(52,211,153,0.48); }
+    .accent-teal { background: linear-gradient(135deg, rgba(20,184,166,0.40), rgba(13,148,136,0.20)); border-color: rgba(45,212,191,0.48); }
+    .accent-amber { background: linear-gradient(135deg, rgba(245,158,11,0.40), rgba(217,119,6,0.20)); border-color: rgba(251,191,36,0.48); }
+    .accent-indigo { background: linear-gradient(135deg, rgba(99,102,241,0.40), rgba(79,70,229,0.20)); border-color: rgba(129,140,248,0.48); }
+
+    .glass-input, .glass-select {
+      width: 100%; background: rgba(10,15,26,0.65); border: 1px solid rgba(255,255,255,0.16);
+      border-radius: 9px; color: #f8fafc; padding: 6px 8px; font-size: 11.5px; outline: none;
+    }
+    #sbExpanded { display: flex; flex-direction: column; height: 100%; padding: 10px; gap: 9px; overflow-y: auto; }
+    #sbCollapsed { display: none; flex-direction: column; align-items: center; justify-content: space-between; height: 100%; padding: 10px 4px; }
+    #sidebar.collapsed #sbExpanded { display: none; }
+    #sidebar.collapsed #sbCollapsed { display: flex; }
+
+    .rail-btn {
+      width: 28px; height: 28px; border-radius: 9px; border: 1px solid rgba(255,255,255,0.2);
+      background: rgba(255,255,255,0.08); color: #fff; font-size: 14px; font-weight: 700; cursor: pointer;
+    }
+    .rail-label { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 10px; letter-spacing: 0.16em; font-weight: 700; color: #94a3b8; text-transform: uppercase; }
+    .sec-lbl { font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 5px; }
+    .dim-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 6px; }
+    .badge { display: inline-flex; align-items: center; gap: 5px; font-size: 10px; font-weight: 700; padding: 3px 8px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.15); background: rgba(255,255,255,0.06); }
+    #toast { position: fixed; bottom: 14px; left: 14px; z-index: 99; padding: 8px 14px; border-radius: 12px; font-size: 12px; font-weight: 600; color: #bae6fd; }
+  </style>
+</head>
+<body>
+  <!-- TOP LIQUID GLASS TAB BAR -->
+  <header id="topbar">
+    <div class="brand">
+      <img src="logo.png" alt="InfiniCAD" />
+      <span class="brand-t">Infini<span style="color:#38bdf8;">CAD</span></span>
+      <span class="rust-pill">PURE RUST</span>
+    </div>
+    <nav class="tabs">
+      <button class="tab active" data-tab="SolidCraft" onclick="switchTab('SolidCraft')"><span class="dot" style="background:#38bdf8;"></span>1. SolidCraft</button>
+      <button class="tab" data-tab="CADCraft" onclick="switchTab('CADCraft')"><span class="dot" style="background:#34d399;"></span>2. CADCraft</button>
+      <button class="tab" data-tab="OrcaSlicer" onclick="switchTab('OrcaSlicer')"><span class="dot" style="background:#2dd4bf;"></span>3. OrcaSlicer</button>
+      <button class="tab" data-tab="GridCraft" onclick="switchTab('GridCraft')"><span class="dot" style="background:#fbbf24;"></span>4. GridCraft (BOM)</button>
+      <button class="tab" data-tab="Bridge & Converters" onclick="switchTab('Bridge & Converters')"><span class="dot" style="background:#818cf8;"></span>5. Bridge</button>
+    </nav>
+    <div style="font-size:11px; color:#94a3b8;" id="bomPill">BOM: 0 parts</div>
+  </header>
+
+  <!-- MAIN AREA: DOCKED NATIVE VIEWPORT / BRIDGE + COLLAPSIBLE SIDEBAR -->
+  <div id="main-row">
+    <main id="viewport">
+      <!-- Shown while native engine is starting or if not docked -->
+      <div id="nativePlaceholder">
+        <img src="logo.png" alt="InfiniCAD" style="width:64px; height:64px; border-radius:16px; opacity:0.9;" />
+        <div id="phTitle" style="font-size:17px; font-weight:700;">Embedding SolidCraft inside InfiniCAD...</div>
+        <div id="phSub" style="font-size:12px; color:#94a3b8; max-width:380px;">Native Windows x64 engine runs seamlessly inside this viewport.</div>
+        <button class="glass-btn accent-sky" style="width:auto; padding:10px 20px;" onclick="relaunchActive()"><span>Launch / Re-dock Active Engine</span><span>↻</span></button>
+      </div>
+
+      <!-- TAB 5: BRIDGE & CONVERTERS (3D STEP/STL + IMAGE VECTORIZER) -->
+      <div id="bridgeView" class="hidden">
+        <canvas id="c3d"></canvas>
+        <div id="emptyHint" style="position:absolute; inset:0; display:flex; align-items:center; justify-content:center; pointer-events:none;">
+          <div class="glass-card" style="max-width:440px; text-align:center; padding:18px 22px;">
+            <div style="font-size:16px; font-weight:700;">InfiniCAD Bridge &amp; Converters</div>
+            <div style="font-size:12px; color:#cbd5e1; margin-top:6px; line-height:1.5;">Load a <span class="mono">.STEP</span> or <span class="mono">.STL</span> to inspect B-Rep features, auto-sync dimensions to <b>GridCraft BOM</b>, project 2D views to <b>CADCraft</b>, or send scaled meshes to <b>OrcaSlicer</b>.</div>
+          </div>
+        </div>
+        <div id="imgOverlay" class="hidden">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <span style="font-weight:700; color:#fcd34d; font-size:13.5px;">Image → CADCraft (.DXF) &amp; 1:1 .SVG Vectorizer</span>
+            <button class="glass-btn" style="width:auto; padding:5px 10px;" onclick="document.getElementById('imgOverlay').classList.add('hidden')">✕ Close</button>
+          </div>
+          <div style="flex:1; background:rgba(0,0,0,0.45); border:1px solid rgba(255,255,255,0.14); border-radius:12px; display:flex; align-items:center; justify-content:center; min-height:0;">
+            <canvas id="cImgPrev" width="760" height="420" style="max-width:100%; max-height:100%;"></canvas>
+          </div>
+          <div style="display:grid; grid-template-columns:repeat(5, 1fr); gap:8px; align-items:end; font-size:11px;">
+            <div><span style="color:#94a3b8;">Threshold (<span id="thV">128</span>)</span><input id="imgTh" type="range" min="10" max="245" value="128" style="width:100%;" /></div>
+            <div><span style="color:#94a3b8;">Simplify (<span id="smV">1.4</span>)</span><input id="imgSm" type="range" min="0.4" max="4.0" step="0.2" value="1.4" style="width:100%;" /></div>
+            <div><span style="color:#94a3b8;">Width (mm)</span><input id="imgW" type="number" value="80" min="5" max="1000" class="glass-input mono" /></div>
+            <label style="display:flex; align-items:center; gap:6px; padding-bottom:6px;"><input id="imgInv" type="checkbox" />Invert</label>
+            <div style="display:flex; gap:6px;">
+              <button class="glass-btn accent-emerald" style="flex:1; justify-content:center;" onclick="exportTracedDxf()">→ CADCraft</button>
+              <button class="glass-btn accent-indigo" style="width:auto;" onclick="exportTracedSvg()">.SVG</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- COLLAPSIBLE LIQUID GLASS CONTEXTUAL SIDEBAR -->
+    <aside id="sidebar">
+      <div id="sbCollapsed">
+        <button class="rail-btn" title="Show Sidebar" onclick="toggleSidebar(false)">‹</button>
+        <div id="railText" class="rail-label">SolidCraft</div>
+        <span id="railDot" class="dot" style="background:#38bdf8;"></span>
+      </div>
+
+      <div id="sbExpanded">
+        <div class="glass-card" style="display:flex; align-items:center; justify-content:space-between; padding:8px 10px;">
+          <div>
+            <div id="sbTitle" style="font-size:12.5px; font-weight:700;">SolidCraft · 3D CAD</div>
+            <div style="font-size:10px; color:#94a3b8;">Context Tools</div>
+          </div>
+          <button class="rail-btn" title="Hide Sidebar" onclick="toggleSidebar(true)">›</button>
+        </div>
+
+        <!-- ACTIVE PART CARD -->
+        <div class="glass-card">
+          <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;">
+            <span class="sec-lbl" style="margin:0;">Active CAD Part</span>
+            <button onclick="ipc({type:'openModelDialog'})" style="background:rgba(56,189,248,0.22); border:1px solid rgba(56,189,248,0.5); color:#bae6fd; border-radius:7px; padding:3px 8px; font-size:10.5px; font-weight:600; cursor:pointer;">Load .STEP/.STL</button>
+          </div>
+          <div id="partEmpty" style="font-size:11px; color:#94a3b8; line-height:1.4;">Load a <span class="mono">.STEP</span> or <span class="mono">.STL</span> to auto-populate dimensions, B-Rep features, projections, and your <b>GridCraft BOM</b>.</div>
+          <div id="partLoaded" class="hidden">
+            <div id="partName" style="font-size:12px; font-weight:700; color:#7dd3fc; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"></div>
+            <div id="partMeta" style="font-size:10.5px; color:#cbd5e1; margin-top:2px;"></div>
+            <div class="dim-grid">
+              <div><span style="font-size:9.5px; color:#94a3b8;">X (mm)</span><input id="sX" type="number" step="0.5" class="glass-input mono" /></div>
+              <div><span style="font-size:9.5px; color:#94a3b8;">Y (mm)</span><input id="sY" type="number" step="0.5" class="glass-input mono" /></div>
+              <div><span style="font-size:9.5px; color:#94a3b8;">Z (mm)</span><input id="sZ" type="number" step="0.5" class="glass-input mono" /></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 1: SOLIDCRAFT TOOLS -->
+        <div id="secSC" class="glass-card" style="display:flex; flex-direction:column; gap:7px;">
+          <div class="sec-lbl" style="color:#7dd3fc;">SolidCraft Tools</div>
+          <button class="glass-btn accent-emerald" onclick="sendProjToCADCraft()"><span>Project 3D → CADCraft</span><span>.DXF ↗</span></button>
+          <div style="display:flex; gap:6px;">
+            <select id="projViewSC" class="glass-select" style="flex:1;">
+              <option value="top">Top View (XZ)</option>
+              <option value="front">Front View (XY)</option>
+              <option value="right">Right View (YZ)</option>
+            </select>
+            <button class="glass-btn" style="width:auto;" onclick="saveProjSvg('projViewSC')">1:1 .SVG</button>
+          </div>
+          <button class="glass-btn accent-teal" onclick="sendToOrca()"><span>Send 3D → OrcaSlicer</span><span>.STL ↗</span></button>
+          <button class="glass-btn accent-amber" onclick="syncPartToBom(true)"><span>Sync Part → GridCraft BOM</span><span>+ BOM</span></button>
+          <div style="border-top:1px solid rgba(255,255,255,0.1); padding-top:6px;">
+            <div class="sec-lbl" style="margin-bottom:4px;">SolidCraft Graphics</div>
+            <select id="scRenderer" class="glass-select" onchange="ipc({type:'setScRenderer', mode:this.value})">
+              <option value="cpu">Safe CPU (Crash-Free Default)</option>
+              <option value="vulkan">Vulkan GPU</option>
+              <option value="dx12">Direct3D 12 GPU</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- TAB 2: CADCRAFT TOOLS -->
+        <div id="secCC" class="glass-card hidden" style="display:flex; flex-direction:column; gap:7px;">
+          <div class="sec-lbl" style="color:#6ee7b7;">CADCraft (2D) Tools</div>
+          <button class="glass-btn accent-amber" onclick="openImgPicker()"><span>Image → CADCraft Vectorizer</span><span>.DXF</span></button>
+          <select id="projViewCC" class="glass-select">
+            <option value="top">Top View (XZ Plane)</option>
+            <option value="front">Front View (XY Plane)</option>
+            <option value="right">Right View (YZ Plane)</option>
+          </select>
+          <div style="display:flex; gap:6px;">
+            <button class="glass-btn accent-emerald" style="flex:1;" onclick="sendProjToCADCraft('projViewCC')"><span>3D → CADCraft</span><span>.DXF</span></button>
+            <button class="glass-btn" style="width:auto;" onclick="saveProjSvg('projViewCC')">.SVG</button>
+          </div>
+          <button class="glass-btn" onclick="ipc({type:'openDxfDialog'})"><span>Open .DXF / .DWG File</span><span>📂</span></button>
+          <button class="glass-btn accent-amber" onclick="syncPartToBom(true)"><span>Add Drawing to BOM</span><span>+ BOM</span></button>
+        </div>
+
+        <!-- TAB 3: ORCASLICER TOOLS -->
+        <div id="secOR" class="glass-card hidden" style="display:flex; flex-direction:column; gap:7px;">
+          <div class="sec-lbl" style="color:#5eead4;">OrcaSlicer Tools</div>
+          <button class="glass-btn accent-teal" onclick="sendToOrca()"><span>Send Scaled .STL → Slicer</span><span>↗</span></button>
+          <button class="glass-btn" onclick="saveScaledStl()"><span>Save Scaled .STL to Disk</span><span>💾</span></button>
+          <button class="glass-btn accent-amber" onclick="syncPartToBom(true)"><span>Log Print Part in BOM</span><span>+ BOM</span></button>
+        </div>
+
+        <!-- TAB 4: GRIDCRAFT BOM TOOLS -->
+        <div id="secGC" class="glass-card hidden" style="display:flex; flex-direction:column; gap:7px;">
+          <div class="sec-lbl" style="color:#fcd34d;">GridCraft Auto-Updating BOM</div>
+          <div style="font-size:11px; color:#cbd5e1; line-height:1.4;">Edit any Qty, Material, Unit Cost, or Notes directly in GridCraft. Auto-sync updates CAD dimensions while keeping all your manual edits.</div>
+          <button class="glass-btn accent-amber" onclick="syncPartToBom(true)"><span>Auto-Sync Active Part → BOM</span><span>↻</span></button>
+          <button class="glass-btn accent-sky" onclick="ipc({type:'reloadBomInGridCraft'})"><span>Reload BOM in GridCraft</span><span>↺</span></button>
+          <button class="glass-btn" onclick="ipc({type:'openWorkspace'})"><span>Open BOM CSV Folder</span><span>📁</span></button>
+        </div>
+
+        <!-- TAB 5: BRIDGE TOOLS -->
+        <div id="secBR" class="glass-card hidden" style="display:flex; flex-direction:column; gap:7px;">
+          <div class="sec-lbl" style="color:#a5b4fc;">Bridge &amp; Converters</div>
+          <button class="glass-btn accent-amber" onclick="openImgPicker()"><span>Image → DXF / 1:1 SVG Tracer</span><span>✦</span></button>
+          <button class="glass-btn accent-emerald" onclick="sendProjToCADCraft()"><span>Project 3D → CADCraft</span><span>.DXF</span></button>
+          <button class="glass-btn accent-teal" onclick="sendToOrca()"><span>Export 3D → OrcaSlicer</span><span>.STL</span></button>
+          <button class="glass-btn accent-sky" onclick="syncPartToBom(true)"><span>Sync Part → GridCraft BOM</span><span>BOM</span></button>
+        </div>
+
+        <!-- ENGINE STATUS FOOTER -->
+        <div class="glass-card" style="margin-top:auto; display:flex; flex-direction:column; gap:6px;">
+          <div class="sec-lbl" style="margin:0;">Native x64 Engines</div>
+          <div style="display:flex; flex-wrap:wrap; gap:5px;">
+            <span id="bSC" class="badge"><span class="dot" style="background:#fbbf24;"></span>SolidCraft</span>
+            <span id="bCC" class="badge"><span class="dot" style="background:#fbbf24;"></span>CADCraft</span>
+            <span id="bOR" class="badge"><span class="dot" style="background:#fbbf24;"></span>OrcaSlicer</span>
+            <span id="bGC" class="badge"><span class="dot" style="background:#fbbf24;"></span>GridCraft</span>
+          </div>
+          <button class="glass-btn" style="padding:7px 9px; font-size:11px;" onclick="ipc({type:'openWorkspace'})"><span>Shared Workspace &amp; BOM</span><span>📁</span></button>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <input id="fImg" type="file" accept="image/*" class="hidden" />
+  <div id="toast" class="glass-card hidden"></div>
+
+<script>
+(() => {
+  const ipc = obj => window.ipc && window.ipc.postMessage(JSON.stringify(obj));
+  window.ipc = window.ipc || { postMessage: () => {} };
+  window.ipcSend = ipc;
+
+  let activeTab = 'SolidCraft';
+  let model = null;
+  let trImg = null, trSegs = [];
+  let _tt = null;
+
+  const toast = m => {
+    const el = document.getElementById('toast');
+    el.textContent = m; el.classList.remove('hidden');
+    clearTimeout(_tt); _tt = setTimeout(() => el.classList.add('hidden'), 3000);
+  };
+
+  window.switchTab = tab => {
+    activeTab = tab;
+    document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+    const isBridge = tab === 'Bridge & Converters';
+    document.getElementById('bridgeView').classList.toggle('hidden', !isBridge);
+    document.getElementById('nativePlaceholder').classList.toggle('hidden', isBridge);
+    document.getElementById('phTitle').textContent = `Running native ${tab} inside InfiniCAD`;
+
+    const meta = {
+      'SolidCraft': { t: 'SolidCraft · 3D CAD', c: '#38bdf8', s: 'secSC' },
+      'CADCraft':   { t: 'CADCraft · 2D DXF', c: '#34d399', s: 'secCC' },
+      'OrcaSlicer': { t: 'OrcaSlicer · Slicer', c: '#2dd4bf', s: 'secOR' },
+      'GridCraft':  { t: 'GridCraft · Live BOM', c: '#fbbf24', s: 'secGC' },
+      'Bridge & Converters': { t: 'Bridge & Converters', c: '#818cf8', s: 'secBR' }
+    }[tab] || { t: tab, c: '#38bdf8', s: 'secSC' };
+
+    document.getElementById('sbTitle').textContent = meta.t;
+    document.getElementById('railText').textContent = tab;
+    document.getElementById('railDot').style.background = meta.c;
+    ['secSC', 'secCC', 'secOR', 'secGC', 'secBR'].forEach(id => document.getElementById(id).classList.toggle('hidden', id !== meta.s));
+    ipc({ type: 'switchTab', tab });
+  };
+
+  window.relaunchActive = () => ipc({ type: 'launchEngine', engine: activeTab });
+  window.toggleSidebar = collapsed => {
+    document.getElementById('sidebar').classList.toggle('collapsed', collapsed);
+    ipc({ type: 'toggleSidebar', collapsed });
+  };
+
+  // Three.js STEP/STL Engine for Bridge & Projections
+  const c3d = document.getElementById('c3d');
+  const renderer = new THREE.WebGLRenderer({ canvas: c3d, antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const scene = new THREE.Scene(); scene.background = new THREE.Color(0x0c111c);
+  const camera = new THREE.PerspectiveCamera(40, 1, 0.5, 4000);
+  scene.add(new THREE.AmbientLight(0xffffff, 0.72));
+  const d1 = new THREE.DirectionalLight(0xffffff, 0.85); d1.position.set(80, 140, 100); scene.add(d1);
+  scene.add(new THREE.GridHelper(220, 22, 0x475569, 0x1e293b));
+  const grp = new THREE.Group(); scene.add(grp);
+  const cam = { t: new THREE.Vector3(), r: 160, th: Math.PI / 4, ph: Math.PI / 3, drag: false, lx: 0, ly: 0 };
+  const updCam = () => {
+    cam.ph = Math.max(0.05, Math.min(Math.PI - 0.05, cam.ph));
+    camera.position.set(cam.t.x + cam.r * Math.sin(cam.ph) * Math.sin(cam.th), cam.t.y + cam.r * Math.cos(cam.ph), cam.t.z + cam.r * Math.sin(cam.ph) * Math.cos(cam.th));
+    camera.lookAt(cam.t);
+  };
+  const resize = () => { const r = c3d.parentElement.getBoundingClientRect(); if (r.width < 10 || r.height < 10) return; camera.aspect = r.width / r.height; camera.updateProjectionMatrix(); renderer.setSize(r.width, r.height, false); updCam(); };
+  window.addEventListener('resize', resize); resize();
+  c3d.addEventListener('pointerdown', e => { cam.drag = true; cam.lx = e.clientX; cam.ly = e.clientY; });
+  window.addEventListener('pointermove', e => { if (!cam.drag) return; cam.th -= (e.clientX - cam.lx) * 0.008; cam.ph -= (e.clientY - cam.ly) * 0.008; cam.lx = e.clientX; cam.ly = e.clientY; updCam(); });
+  window.addEventListener('pointerup', () => cam.drag = false);
+  c3d.addEventListener('wheel', e => { e.preventDefault(); cam.r = Math.max(15, Math.min(1200, cam.r * (e.deltaY > 0 ? 1.1 : 0.91))); updCam(); }, { passive: false });
+
+  function renderModel() {
+    while (grp.children.length) grp.remove(grp.children[0]);
+    if (!model) return;
+    const sx = (+document.getElementById('sX').value || model.w) / (model.w || 1);
+    const sy = (+document.getElementById('sY').value || model.h) / (model.h || 1);
+    const sz = (+document.getElementById('sZ').value || model.d) / (model.d || 1);
+    const out = new Float32Array(model.pos.length);
+    for (let i = 0; i < model.pos.length; i += 3) { out[i] = model.pos[i] * sx; out[i + 1] = model.pos[i + 1] * sy; out[i + 2] = model.pos[i + 2] * sz; }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(out, 3)); g.computeVertexNormals();
+    grp.add(new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0xc2cbd6, metalness: 0.45, roughness: 0.34, side: THREE.DoubleSide })));
+    model.geom = g;
+    const b = new THREE.Box3().setFromObject(grp), c = new THREE.Vector3(), s = new THREE.Vector3(); b.getCenter(c); b.getSize(s);
+    cam.t.copy(c); cam.r = Math.max(s.x, s.y, s.z, 35) * 2.1; updCam();
+  }
+
+  function loadModel(txt, name) {
+    let pos = [], edges = [], featsStr = '';
+    if (/\.stl$/i.test(name)) {
+      const re = /vertex\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)/g; let m;
+      while ((m = re.exec(txt)) !== null) pos.push(+m[1], +m[2], +m[3]);
+      featsStr = `${Math.round(pos.length / 9)} triangles`;
+    } else {
+      const clean = txt.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\r?\n/g, ' ');
+      const re = /#(\d+)\s*=\s*([A-Z0-9_]+)\s*\(([^;]*?)\)\s*;/g;
+      const pts = new Map(), verts = new Map(), ecs = new Map(), oes = new Map(), loops = new Map(), ob = new Map(), faces = [];
+      let m;
+      while ((m = re.exec(clean)) !== null) {
+        const [, id, ty, a] = m;
+        if (ty === 'CARTESIAN_POINT') { const n = a.match(/\(\s*([-+0-9.eE]+)\s*,\s*([-+0-9.eE]+)\s*,\s*([-+0-9.eE]+)\s*\)/); if (n) pts.set(id, [+n[1], +n[2], +n[3]]); }
+        else if (ty === 'VERTEX_POINT') { const r = a.match(/#(\d+)/); if (r) verts.set(id, r[1]); }
+        else if (ty === 'EDGE_CURVE') { const r = [...a.matchAll(/#(\d+)/g)].map(z => z[1]); if (r.length >= 2) ecs.set(id, { v1: r[0], v2: r[1] }); }
+        else if (ty === 'ORIENTED_EDGE') { const r = a.match(/#(\d+)/); if (r) oes.set(id, { ec: r[1], same: !a.includes('.F.') }); }
+        else if (ty === 'EDGE_LOOP') loops.set(id, [...a.matchAll(/#(\d+)/g)].map(z => z[1]));
+        else if (ty === 'FACE_OUTER_BOUND') { const r = a.match(/#(\d+)/); if (r) ob.set(id, r[1]); }
+        else if (ty === 'ADVANCED_FACE') { const r = [...a.matchAll(/#(\d+)/g)].map(z => z[1]); if (r.length >= 2) faces.push({ bounds: r.slice(0, -1) }); }
+      }
+      const vpts = [...verts.values()].map(v => pts.get(v)).filter(Boolean);
+      if (!vpts.length) { toast('Could not parse STEP'); return; }
+      let mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
+      vpts.forEach(p => { for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], p[k]); mx[k] = Math.max(mx[k], p[k]); } });
+      const cx = (mn[0] + mx[0]) / 2, cz = (mn[2] + mx[2]) / 2;
+      const xf = p => [p[0] - cx, p[1] - mn[1], p[2] - cz];
+      faces.forEach(f => {
+        const b = f.bounds.find(x => ob.has(x)); if (!b) return;
+        const poly = (loops.get(ob.get(b)) || []).map(oi => { const oe = oes.get(oi), ec = oe && ecs.get(oe.ec), pt = ec && pts.get(verts.get(oe.same ? ec.v1 : ec.v2)); return pt ? xf(pt) : null; }).filter(Boolean);
+        for (let i = 0; i < poly.length; i++) { const a = poly[i], c = poly[(i + 1) % poly.length]; edges.push(...a, ...c); }
+        for (let i = 1; i + 1 < poly.length; i++) pos.push(...poly[0], ...poly[i], ...poly[i + 1]);
+      });
+      featsStr = `${faces.length} B-Rep faces`;
+    }
+    if (pos.length < 9) { toast('No mesh vertices found'); return; }
+    let mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
+    for (let i = 0; i < pos.length; i += 3) for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], pos[i + k]); mx[k] = Math.max(mx[k], pos[i + k]); }
+    const w = +(mx[0] - mn[0]).toFixed(2), h = +(mx[1] - mn[1]).toFixed(2), d = +(mx[2] - mn[2]).toFixed(2);
+    model = { name, w, h, d, pos, edges, featsStr };
+    document.getElementById('emptyHint').classList.add('hidden');
+    document.getElementById('partEmpty').classList.add('hidden');
+    document.getElementById('partLoaded').classList.remove('hidden');
+    document.getElementById('partName').textContent = name;
+    document.getElementById('partMeta').textContent = `${w} × ${h} × ${d} mm · ${featsStr}`;
+    document.getElementById('sX').value = w; document.getElementById('sY').value = h; document.getElementById('sZ').value = d;
+    renderModel();
+    // Automatically sync newly loaded part into GridCraft BOM while preserving manual edits!
+    syncPartToBom(false);
+  }
+
+  window.syncPartToBom = openGrid => {
+    if (!model) { toast('Load a .STEP or .STL part first'); return; }
+    const x = document.getElementById('sX').value || model.w;
+    const y = document.getElementById('sY').value || model.h;
+    const z = document.getElementById('sZ').value || model.d;
+    ipc({ type: 'syncBom', name: model.name, category: /\.stl$/i.test(model.name) ? '3D Mesh (STL)' : '3D CAD (STEP)', dims: `${x} x ${y} x ${z}`, feats: model.featsStr, openGrid });
+  };
+
+  const project2D = (view = 'top') => {
+    if (!model || !model.geom) return [];
+    const src = model.edges.length ? model.edges : Array.from(model.geom.attributes.position.array);
+    const sx = (+document.getElementById('sX').value || model.w) / (model.w || 1), sy = (+document.getElementById('sY').value || model.h) / (model.h || 1), sz = (+document.getElementById('sZ').value || model.d) / (model.d || 1);
+    const pr = (x, y, z) => view === 'front' ? [x, y] : (view === 'right' ? [-z, y] : [x, -z]);
+    const segs = [], seen = new Set();
+    for (let i = 0; i + 5 < src.length; i += 6) {
+      const a = pr(src[i] * sx, src[i + 1] * sy, src[i + 2] * sz), b = pr(src[i + 3] * sx, src[i + 4] * sy, src[i + 5] * sz);
+      if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.15) continue;
+      const k1 = `${Math.round(a[0] * 10)},${Math.round(a[1] * 10)}`, k2 = `${Math.round(b[0] * 10)},${Math.round(b[1] * 10)}`, k = k1 < k2 ? `${k1}|${k2}` : `${k2}|${k1}`;
+      if (seen.has(k)) continue; seen.add(k); segs.push([a[0], a[1], b[0], b[1]]);
+    }
+    return segs;
+  };
+  const segsToDXF = segs => ['0', 'SECTION', '2', 'ENTITIES', ...segs.flatMap(([x1, y1, x2, y2]) => ['0', 'LINE', '8', '0', '10', x1.toFixed(4), '20', y1.toFixed(4), '11', x2.toFixed(4), '21', y2.toFixed(4)]), '0', 'ENDSEC', '0', 'EOF'].join('\n');
+  const segsToSVG = segs => {
+    let x1 = 1e9, y1 = 1e9, x2 = -1e9, y2 = -1e9;
+    segs.forEach(([a, b, c, d]) => { x1 = Math.min(x1, a, c); y1 = Math.min(y1, b, d); x2 = Math.max(x2, a, c); y2 = Math.max(y2, b, d); });
+    const w = x2 - x1 + 8, h = y2 - y1 + 8;
+    const ls = segs.map(([a, b, c, d]) => `  <line x1="${(a - x1 + 4).toFixed(3)}" y1="${(y2 - b + 4).toFixed(3)}" x2="${(c - x1 + 4).toFixed(3)}" y2="${(y2 - d + 4).toFixed(3)}" stroke="#000" stroke-width="0.25"/>`);
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${w.toFixed(2)}mm" height="${h.toFixed(2)}mm" viewBox="0 0 ${w.toFixed(2)} ${h.toFixed(2)}">\n${ls.join('\n')}\n</svg>`;
+  };
+  const buildSTL = () => {
+    if (!model || !model.geom) return null;
+    const p = model.geom.attributes.position, n = model.geom.attributes.normal; let o = 'solid InfiniCAD\n';
+    for (let i = 0; i < p.count; i += 3) { o += `  facet normal ${n.getX(i).toFixed(5)} ${n.getY(i).toFixed(5)} ${n.getZ(i).toFixed(5)}\n    outer loop\n`; for (let k = 0; k < 3; k++) o += `      vertex ${p.getX(i + k).toFixed(4)} ${p.getY(i + k).toFixed(4)} ${p.getZ(i + k).toFixed(4)}\n`; o += '    endloop\n  endfacet\n'; }
+    return o + 'endsolid\n';
+  };
+
+  window.sendProjToCADCraft = (selId = 'projViewSC') => {
+    const s = project2D(document.getElementById(selId).value);
+    if (!s.length) { toast('Load a .STEP/.STL first'); return; }
+    ipc({ type: 'launchEngine', engine: 'CADCraft', filename: `${model.name.replace(/\.[^.]+$/, '')}.dxf`, content: segsToDXF(s) });
+  };
+  window.saveProjSvg = (selId = 'projViewSC') => {
+    const s = project2D(document.getElementById(selId).value);
+    if (!s.length) { toast('Load a .STEP/.STL first'); return; }
+    ipc({ type: 'saveFile', filename: 'projection.svg', content: segsToSVG(s) });
+  };
+  window.sendToOrca = () => {
+    const stl = buildSTL(); if (!stl) { toast('Load a .STEP/.STL first'); return; }
+    ipc({ type: 'launchEngine', engine: 'OrcaSlicer', filename: `${model.name.replace(/\.[^.]+$/, '')}.stl`, content: stl });
+  };
+  window.saveScaledStl = () => {
+    const stl = buildSTL(); if (!stl) { toast('Load a .STEP/.STL first'); return; }
+    ipc({ type: 'saveFile', filename: 'scaled_part.stl', content: stl });
+  };
+
+  // Image Tracer
+  function traceImg() {
+    if (!trImg) return;
+    const th = +document.getElementById('imgTh').value, eps = +document.getElementById('imgSm').value, inv = document.getElementById('imgInv').checked, tw = Math.max(5, +document.getElementById('imgW').value || 80);
+    document.getElementById('thV').textContent = th; document.getElementById('smV').textContent = eps.toFixed(1);
+    const sc = Math.min(1, 220 / Math.max(trImg.width, trImg.height)), W = Math.max(8, Math.round(trImg.width * sc)), H = Math.max(8, Math.round(trImg.height * sc));
+    const off = document.createElement('canvas'); off.width = W; off.height = H; const oc = off.getContext('2d');
+    oc.fillStyle = '#fff'; oc.fillRect(0, 0, W, H); oc.drawImage(trImg, 0, 0, W, H);
+    const d = oc.getImageData(0, 0, W, H).data, g = new Uint8Array(W * H);
+    for (let i = 0; i < W * H; i++) { const dk = (0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]) < th ? 1 : 0; g[i] = inv ? 1 - dk : dk; }
+    const ms = { 1:[[3,2]],2:[[2,1]],3:[[3,1]],4:[[0,1]],5:[[0,3],[2,1]],6:[[0,2]],7:[[0,3]],8:[[0,3]],9:[[0,2]],10:[[0,1],[3,2]],11:[[0,1]],12:[[3,1]],13:[[2,1]],14:[[3,2]] };
+    const rawSegs = [];
+    for (let y = 0; y < H - 1; y++) for (let x = 0; x < W - 1; x++) {
+      const c = (g[y * W + x] << 3) | (g[y * W + x + 1] << 2) | (g[(y + 1) * W + x + 1] << 1) | g[(y + 1) * W + x];
+      const ps = ms[c]; if (!ps) continue;
+      const ep = [{ x: x + 0.5, y }, { x: x + 1, y: y + 0.5 }, { x: x + 0.5, y: y + 1 }, { x, y: y + 0.5 }];
+      ps.forEach(([a, b]) => rawSegs.push([ep[a], ep[b]]));
+    }
+    const mm = tw / W;
+    trSegs = rawSegs.map(([a, b]) => [(a.x - W / 2) * mm, (H / 2 - a.y) * mm, (b.x - W / 2) * mm, (H / 2 - b.y) * mm]);
+    const pc = document.getElementById('cImgPrev'), px = pc.getContext('2d');
+    px.fillStyle = '#0c111c'; px.fillRect(0, 0, pc.width, pc.height);
+    const psc = Math.min((pc.width - 20) / W, (pc.height - 20) / H), ox = (pc.width - W * psc) / 2, oy = (pc.height - H * psc) / 2;
+    px.globalAlpha = 0.3; px.drawImage(off, ox, oy, W * psc, H * psc); px.globalAlpha = 1;
+    px.strokeStyle = '#38bdf8'; px.lineWidth = 1.4; px.beginPath();
+    rawSegs.forEach(([a, b]) => { px.moveTo(ox + a.x * psc, oy + a.y * psc); px.lineTo(ox + b.x * psc, oy + b.y * psc); });
+    px.stroke();
+  }
+  window.openImgPicker = () => { switchTab('Bridge & Converters'); document.getElementById('fImg').click(); };
+  document.getElementById('fImg').onchange = e => {
+    const f = e.target.files[0]; if (!f) return; const r = new FileReader();
+    r.onload = () => { const im = new Image(); im.onload = () => { trImg = im; document.getElementById('imgOverlay').classList.remove('hidden'); traceImg(); }; im.src = r.result; };
+    r.readAsDataURL(f); e.target.value = '';
+  };
+  ['imgTh', 'imgSm', 'imgW', 'imgInv'].forEach(id => document.getElementById(id).addEventListener('input', traceImg));
+  ['sX', 'sY', 'sZ'].forEach(id => document.getElementById(id).addEventListener('input', renderModel));
+  window.exportTracedDxf = () => { if (trSegs.length) ipc({ type: 'launchEngine', engine: 'CADCraft', filename: 'traced_image.dxf', content: segsToDXF(trSegs) }); };
+  window.exportTracedSvg = () => { if (trSegs.length) ipc({ type: 'saveFile', filename: 'traced_image.svg', content: segsToSVG(trSegs) }); };
+
+  // Messages from Pure Rust Host
+  window.__onNativeMessage = d => {
+    if (!d) return;
+    if (d.type === 'engineStatus') {
+      const setB = (id, name, ok) => document.getElementById(id).innerHTML = `<span class="dot" style="background:${ok ? '#34d399' : '#fbbf24'};"></span>${name}`;
+      setB('bSC', 'SolidCraft', !!d.engines.SolidCraft);
+      setB('bCC', 'CADCraft', !!d.engines.CADCraft);
+      setB('bOR', 'OrcaSlicer', !!d.engines.OrcaSlicer);
+      setB('bGC', 'GridCraft', !!d.engines.GridCraft);
+      if (d.scRenderer) document.getElementById('scRenderer').value = d.scRenderer;
+      if (typeof d.bomRows === 'number') document.getElementById('bomPill').textContent = `BOM: ${d.bomRows} part${d.bomRows === 1 ? '' : 's'}`;
+    } else if (d.type === 'loadModelData') {
+      loadModel(d.content, d.filename);
+    } else if (d.type === 'toast') {
+      toast(d.msg);
+    }
+  };
+
+  ipc({ type: 'shellReady' });
+  (function loop() { requestAnimationFrame(loop); renderer.render(scene, camera); })();
+})();
+</script>
+</body>
+</html>
