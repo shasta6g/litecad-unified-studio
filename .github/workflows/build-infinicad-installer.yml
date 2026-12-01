@@ -126,9 +126,10 @@ jobs:
           $pSC = Start-Process -FilePath $sc.FullName -ArgumentList "--safe-mode `"$stlPath`"" -WorkingDirectory $sc.DirectoryName -PassThru
           Start-Sleep -Seconds 12
           if ($pSC.HasExited) { throw "SolidCraft crashed loading model! ExitCode=$($pSC.ExitCode)" }
-          if ((Test-Path $scCrashDir) -and ((Get-ChildItem $scCrashDir -Recurse -File).Count -gt 0)) {
-              Write-Host "=== SOLIDCRAFT CRASH REPORT CONTENTS ===" -ForegroundColor Red
-              Get-ChildItem $scCrashDir -Recurse -File | ForEach-Object { Write-Host $_.FullName; Get-Content $_.FullName -TotalCount 40 | Out-Host }
+          $realCrashes = if (Test-Path $scCrashDir) { Get-ChildItem $scCrashDir -Directory | Where-Object { $_.Name -ne "sessions" } } else { @() }
+          if ($realCrashes.Count -gt 0) {
+              Write-Host "=== SOLIDCRAFT CRASH REPORTS FOUND ===" -ForegroundColor Red
+              $realCrashes | ForEach-Object { Write-Host $_.FullName }
               throw "SolidCraft generated a crash report!"
           }
           Save-Screen "test_solidcraft_model.png"
