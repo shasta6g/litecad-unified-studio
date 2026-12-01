@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>InfiniCAD Image → DXF / SVG Vectorizer</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; height: 100%; overflow: hidden;
+      background:
+        radial-gradient(circle at 12% 10%, rgba(251,191,36,0.20), transparent 45%),
+        radial-gradient(circle at 88% 90%, rgba(16,185,129,0.18), transparent 48%),
+        #0d1424;
+      color: #f8fafc;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      border: 1px solid rgba(255,255,255,0.22);
+      display: flex; flex-direction: column;
+    }
+    #dragBar {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 9px 12px; gap: 8px;
+      background: linear-gradient(135deg, rgba(255,255,255,0.12), rgba(255,255,255,0.03));
+      border-bottom: 1px solid rgba(255,255,255,0.14);
+      cursor: move; user-select: none;
+    }
+    .icon-btn {
+      width: 26px; height: 26px; border-radius: 8px;
+      border: 1px solid rgba(255,255,255,0.18);
+      background: rgba(255,255,255,0.08); color: #f1f5f9;
+      font-size: 13px; font-weight: 700; cursor: pointer;
+    }
+    .icon-btn:hover { background: rgba(255,255,255,0.18); }
+    .body { flex: 1; display: flex; flex-direction: column; gap: 10px; padding: 12px; min-height: 0; }
+    .canvas-box {
+      flex: 1; background: rgba(0,0,0,0.45); border: 1px solid rgba(255,255,255,0.14);
+      border-radius: 14px; display: flex; align-items: center; justify-content: center; min-height: 0;
+    }
+    .controls { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; align-items: end; font-size: 11px; }
+    .glass-input {
+      width: 100%; background: rgba(10,15,26,0.65); border: 1px solid rgba(255,255,255,0.18);
+      border-radius: 8px; color: #fff; padding: 5px 8px; font-size: 11.5px; outline: none;
+    }
+    .btn {
+      padding: 8px 12px; border-radius: 10px; font-size: 11.5px; font-weight: 700;
+      border: 1px solid rgba(255,255,255,0.2); color: #fff; cursor: pointer;
+      background: rgba(255,255,255,0.1);
+    }
+    .btn-amber { background: linear-gradient(135deg, rgba(245,158,11,0.45), rgba(217,119,6,0.25)); border-color: rgba(251,191,36,0.55); }
+    .btn-emerald { background: linear-gradient(135deg, rgba(16,185,129,0.45), rgba(5,150,105,0.25)); border-color: rgba(52,211,153,0.55); }
+    .btn-indigo { background: linear-gradient(135deg, rgba(99,102,241,0.45), rgba(79,70,229,0.25)); border-color: rgba(129,140,248,0.55); }
+  </style>
+</head>
+<body>
+  <div id="dragBar" onmousedown="if(event.target.closest('button')) return; ipc({type:'dragVec'});">
+    <div style="font-size:13px; font-weight:700; color:#fcd34d;">✦ Image → CADCraft (.DXF) &amp; 1:1 .SVG Vectorizer</div>
+    <div style="display:flex; gap:6px; align-items:center;">
+      <button class="btn btn-amber" style="padding:4px 10px;" onclick="document.getElementById('fImg').click()">Choose Image…</button>
+      <button class="icon-btn" onclick="ipc({type:'hideVec'})">✕</button>
+    </div>
+  </div>
+  <div class="body">
+    <div class="canvas-box">
+      <canvas id="cPrev" width="680" height="360" style="max-width:100%; max-height:100%;"></canvas>
+    </div>
+    <div class="controls">
+      <div><span style="color:#94a3b8;">Threshold (<span id="thV">128</span>)</span><input id="imgTh" type="range" min="10" max="245" value="128" style="width:100%;" /></div>
+      <div><span style="color:#94a3b8;">Simplify (<span id="smV">1.4</span>)</span><input id="imgSm" type="range" min="0.4" max="4.0" step="0.2" value="1.4" style="width:100%;" /></div>
+      <div><span style="color:#94a3b8;">Target Width (mm)</span><input id="imgW" type="number" value="80" min="5" max="1000" class="glass-input" /></div>
+      <label style="display:flex; align-items:center; gap:6px; padding-bottom:6px; cursor:pointer;"><input id="imgInv" type="checkbox" />Invert</label>
+      <div style="display:flex; gap:6px;">
+        <button class="btn btn-emerald" style="flex:1;" onclick="sendDxf()">→ CADCraft</button>
+        <button class="btn btn-indigo" onclick="saveSvg()">.SVG</button>
+      </div>
+    </div>
+  </div>
+  <input id="fImg" type="file" accept="image/*" style="display:none;" />
+<script>
+  const ipc = obj => window.ipc && window.ipc.postMessage(JSON.stringify(obj));
+  let trImg = null, trSegs = [];
+
+  function traceImg() {
+    if (!trImg) return;
+    const th = +document.getElementById('imgTh').value, eps = +document.getElementById('imgSm').value;
+    const inv = document.getElementById('imgInv').checked, tw = Math.max(5, +document.getElementById('imgW').value || 80);
+    document.getElementById('thV').textContent = th; document.getElementById('smV').textContent = eps.toFixed(1);
+    const sc = Math.min(1, 220 / Math.max(trImg.width, trImg.height));
+    const W = Math.max(8, Math.round(trImg.width * sc)), H = Math.max(8, Math.round(trImg.height * sc));
+    const off = document.createElement('canvas'); off.width = W; off.height = H;
+    const oc = off.getContext('2d'); oc.fillStyle = '#fff'; oc.fillRect(0, 0, W, H); oc.drawImage(trImg, 0, 0, W, H);
+    const d = oc.getImageData(0, 0, W, H).data, g = new Uint8Array(W * H);
+    for (let i = 0; i < W * H; i++) { const dk = (0.299 * d[i*4] + 0.587 * d[i*4+1] + 0.114 * d[i*4+2]) < th ? 1 : 0; g[i] = inv ? 1 - dk : dk; }
+    const ms = { 1:[[3,2]],2:[[2,1]],3:[[3,1]],4:[[0,1]],5:[[0,3],[2,1]],6:[[0,2]],7:[[0,3]],8:[[0,3]],9:[[0,2]],10:[[0,1],[3,2]],11:[[0,1]],12:[[3,1]],13:[[2,1]],14:[[3,2]] };
+    const rawSegs = [];
+    for (let y = 0; y < H - 1; y++) for (let x = 0; x < W - 1; x++) {
+      const c = (g[y*W+x]<<3)|(g[y*W+x+1]<<2)|(g[(y+1)*W+x+1]<<1)|g[(y+1)*W+x];
+      const ps = ms[c]; if (!ps) continue;
+      const ep = [{x:x+0.5,y},{x:x+1,y:y+0.5},{x:x+0.5,y:y+1},{x,y:y+0.5}];
+      ps.forEach(([a,b]) => rawSegs.push([ep[a], ep[b]]));
+    }
+    const mm = tw / W;
+    trSegs = rawSegs.map(([a,b]) => [(a.x - W/2)*mm, (H/2 - a.y)*mm, (b.x - W/2)*mm, (H/2 - b.y)*mm]);
+    const pc = document.getElementById('cPrev'), px = pc.getContext('2d');
+    px.fillStyle = '#0c111c'; px.fillRect(0, 0, pc.width, pc.height);
+    const psc = Math.min((pc.width - 20)/W, (pc.height - 20)/H), ox = (pc.width - W*psc)/2, oy = (pc.height - H*psc)/2;
+    px.globalAlpha = 0.32; px.drawImage(off, ox, oy, W*psc, H*psc); px.globalAlpha = 1;
+    px.strokeStyle = '#38bdf8'; px.lineWidth = 1.4; px.beginPath();
+    rawSegs.forEach(([a,b]) => { px.moveTo(ox + a.x*psc, oy + a.y*psc); px.lineTo(ox + b.x*psc, oy + b.y*psc); });
+    px.stroke();
+  }
+
+  const segsToDXF = segs => ['0','SECTION','2','ENTITIES',...segs.flatMap(([x1,y1,x2,y2])=>['0','LINE','8','0','10',x1.toFixed(4),'20',y1.toFixed(4),'11',x2.toFixed(4),'21',y2.toFixed(4)]),'0','ENDSEC','0','EOF'].join('\n');
+  const segsToSVG = segs => {
+    let x1=1e9,y1=1e9,x2=-1e9,y2=-1e9;
+    segs.forEach(([a,b,c,d])=>{x1=Math.min(x1,a,c);y1=Math.min(y1,b,d);x2=Math.max(x2,a,c);y2=Math.max(y2,b,d);});
+    const w=x2-x1+8,h=y2-y1+8;
+    const ls=segs.map(([a,b,c,d])=>`  <line x1="${(a-x1+4).toFixed(3)}" y1="${(y2-b+4).toFixed(3)}" x2="${(c-x1+4).toFixed(3)}" y2="${(y2-d+4).toFixed(3)}" stroke="#000" stroke-width="0.25"/>`);
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${w.toFixed(2)}mm" height="${h.toFixed(2)}mm" viewBox="0 0 ${w.toFixed(2)} ${h.toFixed(2)}">\n${ls.join('\n')}\n</svg>`;
+  };
+
+  document.getElementById('fImg').onchange = e => {
+    const f = e.target.files[0]; if (!f) return; const r = new FileReader();
+    r.onload = () => { const im = new Image(); im.onload = () => { trImg = im; traceImg(); }; im.src = r.result; };
+    r.readAsDataURL(f); e.target.value = '';
+  };
+  ['imgTh','imgSm','imgW','imgInv'].forEach(id => document.getElementById(id).addEventListener('input', traceImg));
+
+  window.sendDxf = () => { if (!trSegs.length) return; ipc({ type: 'vecToCADCraft', filename: 'traced_image.dxf', content: segsToDXF(trSegs) }); };
+  window.saveSvg = () => { if (!trSegs.length) return; ipc({ type: 'vecSaveSvg', filename: 'traced_image.svg', content: segsToSVG(trSegs) }); };
+</script>
+</body>
+</html>

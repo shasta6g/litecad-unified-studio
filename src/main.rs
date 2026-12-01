@@ -17,14 +17,19 @@ use tao::platform::windows::WindowExtWindows;
 use tao::window::WindowBuilder;
 use wry::{WebContext, WebViewBuilder};
 
-use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
+use windows_sys::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, POINT, RECT};
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, SetPriorityClass, IDLE_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS,
+    PROCESS_SET_INFORMATION,
+};
+use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetClientRect, GetWindowLongPtrW, GetWindowRect, GetWindowTextW,
     GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed, SetWindowLongPtrW,
     SetWindowPos, ShowWindow, GWLP_HWNDPARENT, GWL_EXSTYLE, GWL_STYLE, HWND_TOP,
-    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOWNOACTIVATE,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNOACTIVATE,
     WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_MAXIMIZE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
     WS_SYSMENU, WS_THICKFRAME,
 };
@@ -38,6 +43,7 @@ const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
 enum UserEvent {
     Ipc(String),
     NotesIpc(String),
+    VecIpc(String),
     SyncDocked(bool),
 }
 
@@ -59,7 +65,7 @@ impl Default for DockSlot {
 
 #[derive(Serialize, Deserialize, Default)]
 struct Settings {
-    sc_renderer: Option<String>,
+    sc_gpu_backend: Option<String>,
     active_project: Option<String>,
 }
 
@@ -91,6 +97,8 @@ struct AppState {
     local_engines_dir: PathBuf,
     settings_file: PathBuf,
     notes_visible: bool,
+    vec_visible: bool,
+    client_viewport: Option<(i32, i32, i32, i32)>,
     active_tab: String,
     sidebar_collapsed: bool,
     sc_renderer: String,
@@ -154,11 +162,11 @@ impl AppState {
         let _ = fs::create_dir_all(&projects_root);
         let _ = fs::create_dir_all(&local_engines_dir);
 
-        let mut sc_renderer = "cpu".to_string();
+        let mut sc_renderer = "vulkan".to_string();
         let mut active_project = "Default_Project".to_string();
         if let Ok(txt) = fs::read_to_string(&settings_file) {
             if let Ok(s) = serde_json::from_str::<Settings>(&txt) {
-                if let Some(r) = s.sc_renderer {
+                if let Some(r) = s.sc_gpu_backend {
                     if matches!(r.as_str(), "cpu" | "vulkan" | "dx12") {
                         sc_renderer = r;
                     }
@@ -185,6 +193,8 @@ impl AppState {
             local_engines_dir,
             settings_file,
             notes_visible: false,
+            vec_visible: false,
+            client_viewport: None,
             active_tab: "SolidCraft".to_string(),
             sidebar_collapsed: false,
             sc_renderer,
@@ -311,7 +321,7 @@ impl AppState {
             let _ = fs::create_dir_all(p);
         }
         let s = Settings {
-            sc_renderer: Some(self.sc_renderer.clone()),
+            sc_gpu_backend: Some(self.sc_renderer.clone()),
             active_project: Some(self.active_project.clone()),
         };
         if let Ok(txt) = serde_json::to_string_pretty(&s) {
@@ -406,11 +416,28 @@ impl AppState {
         fallbacks.into_iter().find(|p| p.exists())
     }
 
+    fn set_slot_priority(slot: &DockSlot, priority_class: u32) {
+        if let Some(child) = &slot.child {
+            unsafe {
+                let h = OpenProcess(PROCESS_SET_INFORMATION, 0, child.id());
+                if !h.is_null() {
+                    let _ = SetPriorityClass(h, priority_class);
+                    CloseHandle(h);
+                }
+            }
+        }
+    }
+
     fn hide_all_except(&self, active: &str) {
         unsafe {
             for (name, slot) in &self.docked {
-                if name != active && !slot.hwnd.is_null() && IsWindow(slot.hwnd) != 0 {
-                    ShowWindow(slot.hwnd, SW_HIDE);
+                if name != active {
+                    if !slot.hwnd.is_null() && IsWindow(slot.hwnd) != 0 {
+                        // Minimize first so 3D engines pause GPU/CPU render loops, then hide
+                        ShowWindow(slot.hwnd, SW_MINIMIZE);
+                        ShowWindow(slot.hwnd, SW_HIDE);
+                    }
+                    Self::set_slot_priority(slot, IDLE_PRIORITY_CLASS);
                 }
             }
         }
@@ -425,14 +452,30 @@ impl AppState {
             if GetClientRect(self.main_hwnd, &mut rc) == 0 {
                 return None;
             }
-            let mut pt = POINT { x: 0, y: TOP_BAR_H };
-            ClientToScreen(self.main_hwnd, &mut pt);
-            let sb_w = if self.sidebar_collapsed { SIDEBAR_COLLAPSED_W } else { SIDEBAR_EXPANDED_W };
-            let w = (rc.right - rc.left) - sb_w;
-            let h = (rc.bottom - rc.top) - TOP_BAR_H;
+            let client_w = rc.right - rc.left;
+            let client_h = rc.bottom - rc.top;
+
+            let (rel_x, rel_y, w, h) = if let Some((vx, vy, vw, vh)) = self.client_viewport {
+                if vw >= 100 && vh >= 100 && vx + vw <= client_w + 4 && vy + vh <= client_h + 4 {
+                    (vx, vy, vw, vh)
+                } else {
+                    let dpi = GetDpiForWindow(self.main_hwnd).max(96) as f64 / 96.0;
+                    let top_h = (TOP_BAR_H as f64 * dpi).round() as i32;
+                    let sb_w = ((if self.sidebar_collapsed { SIDEBAR_COLLAPSED_W } else { SIDEBAR_EXPANDED_W }) as f64 * dpi).round() as i32;
+                    (0, top_h, client_w - sb_w, client_h - top_h)
+                }
+            } else {
+                let dpi = GetDpiForWindow(self.main_hwnd).max(96) as f64 / 96.0;
+                let top_h = (TOP_BAR_H as f64 * dpi).round() as i32;
+                let sb_w = ((if self.sidebar_collapsed { SIDEBAR_COLLAPSED_W } else { SIDEBAR_EXPANDED_W }) as f64 * dpi).round() as i32;
+                (0, top_h, client_w - sb_w, client_h - top_h)
+            };
+
             if w < 100 || h < 100 {
                 return None;
             }
+            let mut pt = POINT { x: rel_x, y: rel_y };
+            ClientToScreen(self.main_hwnd, &mut pt);
             Some((pt.x, pt.y, w, h))
         }
     }
@@ -478,6 +521,10 @@ impl AppState {
                 && ((cur_rc.bottom - cur_rc.top) - h).abs() <= 2;
             if !force && actual_matches && slot.last_rect == (x, y, w, h) && IsWindowVisible(slot.hwnd) != 0 {
                 return;
+            }
+            Self::set_slot_priority(slot, NORMAL_PRIORITY_CLASS);
+            if IsIconic(slot.hwnd) != 0 {
+                ShowWindow(slot.hwnd, SW_RESTORE);
             }
             slot.last_rect = (x, y, w, h);
             SetWindowPos(
@@ -534,24 +581,27 @@ impl AppState {
         }
         if engine == "SolidCraft" {
             cmd.env("SOLIDCRAFT_WINDOW_RUNNER", "eframe");
-            match self.sc_renderer.as_str() {
+            cmd.env("WGPU_POWER_PREF", "high");
+            // Allow VM test env override if explicitly set in parent environment
+            let force_cpu = std::env::var("INFINICAD_FORCE_CPU").ok().as_deref() == Some("1");
+            let mode = if force_cpu { "cpu" } else { self.sc_renderer.as_str() };
+            match mode {
                 "cpu" => {
-                    cmd.env("SOLIDCRAFT_SAFE_MODE", "1");
                     cmd.env("SOLIDCRAFT_RENDERER", "cpu");
                     cmd.env("SOLIDCRAFT_GPU_PROBE", "off");
                     cmd.env_remove("WGPU_BACKEND");
-                }
-                "vulkan" => {
-                    cmd.env_remove("SOLIDCRAFT_SAFE_MODE");
-                    cmd.env_remove("SOLIDCRAFT_RENDERER");
-                    cmd.env("WGPU_BACKEND", "vulkan");
                 }
                 "dx12" => {
                     cmd.env_remove("SOLIDCRAFT_SAFE_MODE");
                     cmd.env_remove("SOLIDCRAFT_RENDERER");
                     cmd.env("WGPU_BACKEND", "dx12");
                 }
-                _ => {}
+                _ => {
+                    // Full-speed hardware Vulkan GPU default (no Safe Mode!)
+                    cmd.env_remove("SOLIDCRAFT_SAFE_MODE");
+                    cmd.env_remove("SOLIDCRAFT_RENDERER");
+                    cmd.env("WGPU_BACKEND", "vulkan");
+                }
             }
         }
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -922,6 +972,39 @@ fn main() {
         .build(&notes_window)
         .expect("Failed to initialize Sticky Notes WebView");
 
+    let vec_window = WindowBuilder::new()
+        .with_title("InfiniCAD Image Vectorizer")
+        .with_inner_size(LogicalSize::new(720.0, 520.0))
+        .with_decorations(false)
+        .with_always_on_top(true)
+        .with_visible(false)
+        .build(&event_loop)
+        .expect("Failed to create Vectorizer window");
+
+    let vec_hwnd = vec_window.hwnd() as HWND;
+    unsafe {
+        let mut ex = GetWindowLongPtrW(vec_hwnd, GWL_EXSTYLE);
+        ex = (ex & !(WS_EX_APPWINDOW as isize)) | (WS_EX_TOOLWINDOW as isize);
+        SetWindowLongPtrW(vec_hwnd, GWL_EXSTYLE, ex);
+        SetWindowLongPtrW(vec_hwnd, GWLP_HWNDPARENT, main_hwnd as isize);
+    }
+
+    let wv_vec_data = PathBuf::from(&local_app).join("InfiniCAD").join("WebView2_Vec");
+    let _ = fs::create_dir_all(&wv_vec_data);
+    let mut vec_ctx = WebContext::new(Some(wv_vec_data));
+    let proto_dir3 = app_dir.clone();
+    let vec_proxy = proxy.clone();
+    let _vec_webview = WebViewBuilder::with_web_context(&mut vec_ctx)
+        .with_custom_protocol("infinicad".into(), move |_id, request| {
+            serve_asset(&proto_dir3, request.uri().path())
+        })
+        .with_url("http://infinicad.localhost/vectorizer.html")
+        .with_ipc_handler(move |req| {
+            let _ = vec_proxy.send_event(UserEvent::VecIpc(req.body().to_string()));
+        })
+        .build(&vec_window)
+        .expect("Failed to initialize Vectorizer WebView");
+
     let tick_proxy = proxy.clone();
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_millis(50));
@@ -940,6 +1023,11 @@ fn main() {
                 if window_id == notes_window.id() {
                     if let Ok(mut st) = state.lock() { st.notes_visible = false; }
                     notes_window.set_visible(false);
+                    return;
+                }
+                if window_id == vec_window.id() {
+                    if let Ok(mut st) = state.lock() { st.vec_visible = false; }
+                    vec_window.set_visible(false);
                     return;
                 }
                 if let Ok(mut st) = state.lock() {
@@ -1096,6 +1184,27 @@ fn main() {
                             send_js(&webview, &s);
                         }
                     }
+                    "viewportRect" => {
+                        let x = v.get("x").and_then(|n| n.as_i64()).unwrap_or(0) as i32;
+                        let y = v.get("y").and_then(|n| n.as_i64()).unwrap_or(0) as i32;
+                        let w = v.get("w").and_then(|n| n.as_i64()).unwrap_or(0) as i32;
+                        let h = v.get("h").and_then(|n| n.as_i64()).unwrap_or(0) as i32;
+                        if w >= 100 && h >= 100 {
+                            if let Ok(mut st) = state.lock() {
+                                st.client_viewport = Some((x, y, w, h));
+                                st.sync_active_docked(true);
+                            }
+                        }
+                    }
+                    "toggleVec" => {
+                        if let Ok(mut st) = state.lock() {
+                            st.vec_visible = !st.vec_visible;
+                            vec_window.set_visible(st.vec_visible);
+                            if st.vec_visible {
+                                vec_window.set_focus();
+                            }
+                        }
+                    }
                     "toggleNotes" => {
                         if let Ok(mut st) = state.lock() {
                             st.notes_visible = !st.notes_visible;
@@ -1176,6 +1285,41 @@ fn main() {
                             st.launch_or_dock(eng, out_path);
                             let s = st.status_json();
                             send_js(&webview, &s);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Event::UserEvent(UserEvent::VecIpc(raw)) => {
+                let Ok(v) = serde_json::from_str::<Value>(&raw) else { return; };
+                let msg_type = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
+                match msg_type {
+                    "dragVec" => { let _ = vec_window.drag_window(); }
+                    "hideVec" => {
+                        if let Ok(mut st) = state.lock() { st.vec_visible = false; }
+                        vec_window.set_visible(false);
+                    }
+                    "vecToCADCraft" => {
+                        let fname = v.get("filename").and_then(|x| x.as_str()).unwrap_or("traced_image.dxf");
+                        let content = v.get("content").and_then(|x| x.as_str()).unwrap_or("");
+                        if let Ok(mut st) = state.lock() {
+                            st.vec_visible = false;
+                            vec_window.set_visible(false);
+                            let p = st.save_output_to_project("CADCraft", fname, content);
+                            st.launch_or_dock("CADCraft", Some(p));
+                            let s = st.status_json();
+                            send_js(&webview, &s);
+                        }
+                    }
+                    "vecSaveSvg" => {
+                        let fname = v.get("filename").and_then(|x| x.as_str()).unwrap_or("traced_image.svg");
+                        let content = v.get("content").and_then(|x| x.as_str()).unwrap_or("");
+                        if let Ok(st) = state.lock() {
+                            let _ = st.save_output_to_project("CADCraft", fname, content);
+                            let s = st.status_json();
+                            send_js(&webview, &s);
+                            let toast = json!({"type": "toast", "msg": format!("Saved {} into project 2d/ folder", fname)}).to_string();
+                            send_js(&webview, &toast);
                         }
                     }
                     _ => {}

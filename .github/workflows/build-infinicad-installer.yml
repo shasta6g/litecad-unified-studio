@@ -46,7 +46,7 @@ jobs:
           # 2. Silent All-in-One Install & 4-Engine Verification
           $testDir = "C:\InfiniCAD_VMTest"
           Start-Process "installer\InfiniCAD_Setup.exe" -ArgumentList "/VERYSILENT /NORESTART /DIR=`"$testDir`"" -Wait
-          foreach ($f in @("InfiniCAD.exe", "unins000.exe", "Uninstall_InfiniCAD.ps1", "assets\shell.html", "assets\notes.html", "assets\logo.png", "assets\infinicad.ico")) {
+          foreach ($f in @("InfiniCAD.exe", "unins000.exe", "Uninstall_InfiniCAD.ps1", "assets\shell.html", "assets\notes.html", "assets\vectorizer.html", "assets\logo.png", "assets\infinicad.ico")) {
               if (-not (Test-Path "$testDir\$f")) { throw "Install missing $f" }
           }
           $sc = Get-ChildItem "$testDir\engines\solidcraft" -Recurse -Filter "solidcraft.exe" | Where-Object { $_.Name -notmatch "cli" } | Select-Object -First 1
@@ -141,6 +141,7 @@ jobs:
 
           # 7. Integrated Pure Rust InfiniCAD.exe Launch + Auto-Docked SolidCraft + Auto-Created BOM Verification
           Remove-Item Env:SOLIDCRAFT_SAFE_MODE, Env:SOLIDCRAFT_RENDERER, Env:SOLIDCRAFT_WINDOW_RUNNER, Env:SOLIDCRAFT_GPU_PROBE -ErrorAction SilentlyContinue
+          $env:INFINICAD_FORCE_CPU = "1"
           $pApp = Start-Process -FilePath "$testDir\InfiniCAD.exe" -PassThru
           Start-Sleep -Seconds 10
           if ($pApp.HasExited) { $cl = Join-Path $env:LOCALAPPDATA "InfiniCAD\crash.log"; if (Test-Path $cl) { Write-Host "CRASH_LOG:" (Get-Content $cl -Raw) }; throw "Pure Rust InfiniCAD.exe crashed on startup! ExitCode=$($pApp.ExitCode)" }
