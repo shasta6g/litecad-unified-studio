@@ -823,7 +823,10 @@ fn main() {
         if let Ok(local) = std::env::var("LOCALAPPDATA") {
             let dir = PathBuf::from(local).join("InfiniCAD");
             let _ = fs::create_dir_all(&dir);
-            let _ = fs::write(dir.join("crash.log"), format!("{info}\n"));
+            if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(dir.join("crash.log")) {
+                use std::io::Write;
+                let _ = writeln!(f, "{info}");
+            }
         }
     }));
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
@@ -908,6 +911,7 @@ fn main() {
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         match event {
             Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } => {
                 if window_id == notes_window.id() {
@@ -1186,5 +1190,6 @@ fn main() {
             }
             _ => {}
         }
+        }));
     });
 }
