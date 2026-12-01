@@ -13,8 +13,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Verify Rust Toolchain
-        run: rustc --version && cargo --version
+      - name: Verify Rust Toolchain & Run Native STEP/STL Analyzer Unit Tests
+        run: rustc --version && cargo --version && cargo test
       - name: Install Inno Setup
         run: choco install innosetup -y
       - name: Build Pure Rust All-in-One InfiniCAD_Setup.exe

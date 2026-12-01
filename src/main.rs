@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod cad_analyzer;
+use cad_analyzer::ActiveModel;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -102,6 +104,7 @@ struct AppState {
     active_tab: String,
     sidebar_collapsed: bool,
     sc_renderer: String,
+    active_model: Option<ActiveModel>,
     docked: HashMap<String, DockSlot>,
 }
 
@@ -198,6 +201,7 @@ impl AppState {
             active_tab: "SolidCraft".to_string(),
             sidebar_collapsed: false,
             sc_renderer,
+            active_model: None,
             docked,
         };
         state.ensure_project_ready(&state.active_project);
@@ -1105,6 +1109,14 @@ fn main() {
                         if let Ok(mut st) = state.lock() {
                             let full = st.project_dir().join(rel);
                             if full.exists() {
+                                let ext = full.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+                                if matches!(ext.as_str(), "step" | "stp" | "stl") {
+                                    if let Ok(m) = cad_analyzer::analyze_file(&full) {
+                                        let sum = m.summary();
+                                        st.active_model = Some(m);
+                                        send_js(&webview, &json!({"type": "modelAnalyzed", "model": sum}).to_string());
+                                    }
+                                }
                                 let (_, engine) = classify_file(&full);
                                 if matches!(engine, "SolidCraft" | "CADCraft" | "OrcaSlicer" | "GridCraft") {
                                     st.launch_or_dock(engine, Some(full));
@@ -1223,22 +1235,128 @@ fn main() {
                     "openModelDialog" => {
                         if let Ok(st) = state.lock() { st.hide_all_except(""); }
                         if let Some(path) = rfd::FileDialog::new()
-                            .set_title("Load .STEP or .STL into Project")
+                            .set_title("Load .STEP or .STL into InfiniCAD STEP Analyzer")
                             .add_filter("3D CAD Models", &["step", "stp", "stl", "STEP", "STP", "STL"])
                             .pick_file()
                         {
-                            if let Ok(content) = fs::read_to_string(&path) {
-                                if let Ok(st) = state.lock() {
-                                    let _ = st.import_file_into_project(&path);
-                                    let s = st.status_json();
-                                    send_js(&webview, &s);
+                            if let Ok(mut st) = state.lock() {
+                                let dest = st.import_file_into_project(&path).unwrap_or(path);
+                                match cad_analyzer::analyze_file(&dest) {
+                                    Ok(m) => {
+                                        let sum = m.summary();
+                                        let dims = format!("{:.2} x {:.2} x {:.2}", m.w, m.h, m.d);
+                                        let _ = st.upsert_bom_item(&m.name, &m.category, &dims, &m.bom_feats_str());
+                                        st.active_model = Some(m);
+                                        let msg = json!({"type": "modelAnalyzed", "model": sum}).to_string();
+                                        send_js(&webview, &msg);
+                                        let s = st.status_json();
+                                        send_js(&webview, &s);
+                                        let toast = json!({"type": "toast", "msg": format!("Analyzed {} & synced to BOM", sum.name)}).to_string();
+                                        send_js(&webview, &toast);
+                                    }
+                                    Err(err) => {
+                                        let toast = json!({"type": "toast", "msg": format!("Analyzer error: {}", err)}).to_string();
+                                        send_js(&webview, &toast);
+                                    }
                                 }
-                                let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("model.step");
-                                let msg = json!({"type": "loadModelData", "filename": fname, "content": content}).to_string();
-                                send_js(&webview, &msg);
                             }
                         }
                         if let Ok(mut st) = state.lock() { st.sync_active_docked(true); }
+                    }
+                    "projectToCADCraft" => {
+                        let view = v.get("view").and_then(|x| x.as_str()).unwrap_or("top");
+                        let tx = v.get("x").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                        let ty = v.get("y").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                        let tz = v.get("z").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                        if let Ok(mut st) = state.lock() {
+                            if let Some(m) = st.active_model.clone() {
+                                let dxf = m.to_dxf(view, tx, ty, tz);
+                                let stem = Path::new(&m.name).file_stem().and_then(|s| s.to_str()).unwrap_or("part");
+                                let p = st.save_output_to_project("CADCraft", &format!("{}_{}.dxf", stem, view), &dxf);
+                                st.launch_or_dock("CADCraft", Some(p));
+                                let s = st.status_json();
+                                send_js(&webview, &s);
+                            } else {
+                                send_js(&webview, &json!({"type": "toast", "msg": "Load a .STEP or .STL part first"}).to_string());
+                            }
+                        }
+                    }
+                    "saveProjSvg" => {
+                        let view = v.get("view").and_then(|x| x.as_str()).unwrap_or("top");
+                        let tx = v.get("x").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                        let ty = v.get("y").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                        let tz = v.get("z").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                        if let Ok(st) = state.lock() {
+                            if let Some(m) = st.active_model.clone() {
+                                let svg = m.to_svg(view, tx, ty, tz);
+                                let stem = Path::new(&m.name).file_stem().and_then(|s| s.to_str()).unwrap_or("part");
+                                let fname = format!("{}_{}.svg", stem, view);
+                                let _ = st.save_output_to_project("CADCraft", &fname, &svg);
+                                let s = st.status_json();
+                                send_js(&webview, &s);
+                                send_js(&webview, &json!({"type": "toast", "msg": format!("Saved 1:1 {} into project 2d/ folder", fname)}).to_string());
+                            } else {
+                                send_js(&webview, &json!({"type": "toast", "msg": "Load a .STEP or .STL part first"}).to_string());
+                            }
+                        }
+                    }
+                    "sendToOrca" => {
+                        let tx = v.get("x").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                        let ty = v.get("y").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                        let tz = v.get("z").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                        if let Ok(mut st) = state.lock() {
+                            if let Some(m) = st.active_model.clone() {
+                                let stl = m.to_scaled_stl(tx, ty, tz);
+                                let stem = Path::new(&m.name).file_stem().and_then(|s| s.to_str()).unwrap_or("part");
+                                let p = st.save_output_to_project("OrcaSlicer", &format!("{}_scaled.stl", stem), &stl);
+                                st.launch_or_dock("OrcaSlicer", Some(p));
+                                let s = st.status_json();
+                                send_js(&webview, &s);
+                            } else {
+                                send_js(&webview, &json!({"type": "toast", "msg": "Load a .STEP or .STL part first"}).to_string());
+                            }
+                        }
+                    }
+                    "saveScaledStl" => {
+                        let tx = v.get("x").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                        let ty = v.get("y").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                        let tz = v.get("z").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                        let model_opt = state.lock().ok().and_then(|st| st.active_model.clone());
+                        if let Some(m) = model_opt {
+                            let stl = m.to_scaled_stl(tx, ty, tz);
+                            if let Ok(st) = state.lock() { st.hide_all_except(""); }
+                            let stem = Path::new(&m.name).file_stem().and_then(|s| s.to_str()).unwrap_or("part");
+                            if let Some(path) = rfd::FileDialog::new().set_file_name(format!("{}_scaled.stl", stem)).save_file() {
+                                let _ = fs::write(&path, &stl);
+                            }
+                            if let Ok(mut st) = state.lock() { st.sync_active_docked(true); }
+                        } else {
+                            send_js(&webview, &json!({"type": "toast", "msg": "Load a .STEP or .STL part first"}).to_string());
+                        }
+                    }
+                    "syncActiveToBom" => {
+                        let tx = v.get("x").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                        let ty = v.get("y").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                        let tz = v.get("z").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                        let open_grid = v.get("openGrid").and_then(|x| x.as_bool()).unwrap_or(true);
+                        if let Ok(mut st) = state.lock() {
+                            if let Some(m) = st.active_model.clone() {
+                                let dx = if tx > 0.0 { tx } else { m.w };
+                                let dy = if ty > 0.0 { ty } else { m.h };
+                                let dz = if tz > 0.0 { tz } else { m.d };
+                                let dims = format!("{:.2} x {:.2} x {:.2}", dx, dy, dz);
+                                let rows = st.upsert_bom_item(&m.name, &m.category, &dims, &m.bom_feats_str());
+                                if open_grid && st.find_engine_exe("GridCraft").is_some() {
+                                    let bom_path = st.bom_file();
+                                    st.launch_or_dock("GridCraft", Some(bom_path));
+                                }
+                                let s = st.status_json();
+                                send_js(&webview, &s);
+                                send_js(&webview, &json!({"type": "toast", "msg": format!("Project BOM updated ({} parts)", rows)}).to_string());
+                            } else {
+                                send_js(&webview, &json!({"type": "toast", "msg": "Load a .STEP or .STL part first"}).to_string());
+                            }
+                        }
                     }
                     "openDxfDialog" => {
                         if let Ok(st) = state.lock() { st.hide_all_except(""); }
