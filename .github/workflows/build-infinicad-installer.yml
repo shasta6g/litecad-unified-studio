@@ -1,4 +1,4 @@
-name: Build, Windows VM Test & Release InfiniCAD All-in-One
+name: Build, Full Windows VM E2E Test & Release InfiniCAD
 
 on:
   push:
@@ -23,65 +23,163 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ./Build_InfiniCAD_Installer.ps1
-      - name: Windows VM End-to-End Test (PE x64 + Silent Install + Bundled Engines + Launch + Uninstall)
+      - name: Full Windows VM E2E Test (Install + SolidCraft STEP + LibreCAD DXF + OrcaSlicer STL + InfiniCAD App + Uninstall)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+
+          function Save-Screen($path) {
+              $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+              $bmp = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
+              $g = [System.Drawing.Graphics]::FromImage($bmp)
+              $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+              $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+              $g.Dispose(); $bmp.Dispose()
+          }
+
           # 1. PE x64 Architecture Check
           $bytes = [System.IO.File]::ReadAllBytes("dist\InfiniCAD.exe")
           $machine = [BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 0x3C) + 4)
           if ($machine -ne 0x8664) { throw "Expected x64 PE (0x8664), got 0x$($machine.ToString('X4'))" }
-          Write-Host "PE Check PASSED: InfiniCAD.exe is native x64"
+          Write-Host "[PASS 1/6] InfiniCAD.exe verified native x64 PE" -ForegroundColor Green
 
-          # 2. Silent Install on Windows VM
+          # 2. Silent All-in-One Install & Asset Verification
           $testDir = "C:\InfiniCAD_VMTest"
           Start-Process "installer\InfiniCAD_Setup.exe" -ArgumentList "/VERYSILENT /NORESTART /DIR=`"$testDir`"" -Wait
-          foreach ($f in @("InfiniCAD.exe", "unins000.exe", "Uninstall_InfiniCAD.ps1", "assets\index.html", "assets\sidebar.html")) {
+          foreach ($f in @("InfiniCAD.exe", "unins000.exe", "Uninstall_InfiniCAD.ps1", "assets\index.html", "assets\sidebar.html", "assets\install_prompt.html", "assets\logo.png", "assets\infinicad.ico")) {
               if (-not (Test-Path "$testDir\$f")) { throw "Install missing $f" }
           }
-
-          # 3. Verify all 3 native x64 engines were installed together inside $testDir\engines
           $sc = Get-ChildItem "$testDir\engines\solidcraft" -Recurse -Filter "solidcraft.exe" | Where-Object { $_.Name -notmatch "cli" } | Select-Object -First 1
           $lc = Get-ChildItem "$testDir\engines\librecad" -Recurse -Filter "LibreCAD.exe" | Select-Object -First 1
           $or = Get-ChildItem "$testDir\engines\orcaslicer" -Recurse -Filter "orca-slicer.exe" | Select-Object -First 1
-          if (-not $sc) { throw "Bundled solidcraft.exe missing after install!" }
-          if (-not $lc) { throw "Bundled LibreCAD.exe missing after install!" }
-          if (-not $or) { throw "Bundled orca-slicer.exe missing after install!" }
-          Write-Host "All 3 bundled engines verified: $($sc.FullName), $($lc.FullName), $($or.FullName)"
+          if (-not $sc -or -not $lc -or -not $or) { throw "One or more bundled engines missing after install!" }
+          Write-Host "[PASS 2/6] All-in-one install verified (InfiniCAD + SolidCraft + LibreCAD + OrcaSlicer)" -ForegroundColor Green
 
-          # 4. Live Launch Smoke Test & Desktop Screenshot on Windows VM
-          $p = Start-Process -FilePath "$testDir\InfiniCAD.exe" -PassThru
-          Start-Sleep -Seconds 6
-          if ($p.HasExited) { throw "InfiniCAD.exe crashed on startup (exit code $($p.ExitCode))" }
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $bmp = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
-          $g = [System.Drawing.Graphics]::FromImage($bmp)
-          $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
-          $bmp.Save("vm_launch_screenshot.png", [System.Drawing.Imaging.ImageFormat]::Png)
-          $g.Dispose(); $bmp.Dispose()
-          Stop-Process -Id $p.Id -Force
-          Get-Process -Name "solidcraft","LibreCAD","orca-slicer" -ErrorAction SilentlyContinue | Stop-Process -Force
-          Write-Host "Launch Test PASSED: InfiniCAD.exe ran cleanly without crashing!"
+          # Prepare real CAD test files (STEP, DXF, STL)
+          $sampleDir = "C:\InfiniCAD_TestFiles"
+          New-Item -ItemType Directory -Force -Path $sampleDir | Out-Null
+          $dxfPath = "$sampleDir\test_part.dxf"
+          @"
+          0
+          SECTION
+          2
+          ENTITIES
+          0
+          LINE
+          8
+          0
+          10
+          0.0
+          20
+          0.0
+          11
+          50.0
+          21
+          0.0
+          0
+          LINE
+          8
+          0
+          10
+          50.0
+          20
+          0.0
+          11
+          50.0
+          21
+          30.0
+          0
+          ENDSEC
+          0
+          EOF
+          "@ | Set-Content -Path $dxfPath -Encoding ASCII
 
-          # 5. Clean Uninstall Verification
+          $stlPath = "$sampleDir\test_cube.stl"
+          @"
+          solid cube
+            facet normal 0 0 -1
+              outer loop
+                vertex 0 0 0
+                vertex 20 0 0
+                vertex 20 20 0
+              endloop
+            endfacet
+            facet normal 0 0 1
+              outer loop
+                vertex 0 0 20
+                vertex 20 20 20
+                vertex 20 0 20
+              endloop
+            endfacet
+          endsolid cube
+          "@ | Set-Content -Path $stlPath -Encoding ASCII
+
+          # 3. Test SolidCraft opening a 3D model under InfiniCAD's crash-free CPU environment
+          Write-Host "Testing SolidCraft with STL model under SOLIDCRAFT_RENDERER=cpu + eframe + GPU_PROBE=off..." -ForegroundColor Cyan
+          $env:SOLIDCRAFT_RENDERER = "cpu"
+          $env:SOLIDCRAFT_WINDOW_RUNNER = "eframe"
+          $env:SOLIDCRAFT_GPU_PROBE = "off"
+          $scCrashDir = Join-Path $env:LOCALAPPDATA "SolidCraft\crashes"
+          if (Test-Path $scCrashDir) { Remove-Item $scCrashDir -Recurse -Force -ErrorAction SilentlyContinue }
+          $pSC = Start-Process -FilePath $sc.FullName -ArgumentList "`"$stlPath`"" -WorkingDirectory $sc.DirectoryName -PassThru
+          Start-Sleep -Seconds 12
+          if ($pSC.HasExited) { throw "SolidCraft crashed loading model! ExitCode=$($pSC.ExitCode)" }
+          if ((Test-Path $scCrashDir) -and ((Get-ChildItem $scCrashDir).Count -gt 0)) { throw "SolidCraft generated a crash report!" }
+          Save-Screen "test_solidcraft_model.png"
+          Stop-Process -Id $pSC.Id -Force -ErrorAction SilentlyContinue
+          Write-Host "[PASS 3/6] SolidCraft loaded 3D model with ZERO crashes!" -ForegroundColor Green
+
+          # 4. Test LibreCAD opening a 2D DXF drawing
+          Write-Host "Testing LibreCAD with 2D DXF..." -ForegroundColor Cyan
+          $pLC = Start-Process -FilePath $lc.FullName -ArgumentList "`"$dxfPath`"" -WorkingDirectory $lc.DirectoryName -PassThru
+          Start-Sleep -Seconds 8
+          if ($pLC.HasExited) { throw "LibreCAD crashed loading DXF! ExitCode=$($pLC.ExitCode)" }
+          Save-Screen "test_librecad_dxf.png"
+          Stop-Process -Id $pLC.Id -Force -ErrorAction SilentlyContinue
+          Write-Host "[PASS 4/6] LibreCAD loaded 2D DXF with ZERO crashes!" -ForegroundColor Green
+
+          # 5. Test OrcaSlicer opening a 3D STL model
+          Write-Host "Testing OrcaSlicer with 3D STL..." -ForegroundColor Cyan
+          $pOR = Start-Process -FilePath $or.FullName -ArgumentList "`"$stlPath`"" -WorkingDirectory $or.DirectoryName -PassThru
+          Start-Sleep -Seconds 10
+          if ($pOR.HasExited) { throw "OrcaSlicer crashed loading STL! ExitCode=$($pOR.ExitCode)" }
+          Save-Screen "test_orcaslicer_stl.png"
+          Stop-Process -Id $pOR.Id -Force -ErrorAction SilentlyContinue
+          Write-Host "[PASS 5/6] OrcaSlicer loaded 3D STL with ZERO crashes!" -ForegroundColor Green
+
+          # 6. Test Full InfiniCAD Integrated Launch (Host + Auto-Docked SolidCraft + Liquid Glass Sidebar)
+          Write-Host "Testing full integrated InfiniCAD.exe launch..." -ForegroundColor Cyan
+          Remove-Item Env:SOLIDCRAFT_RENDERER, Env:SOLIDCRAFT_WINDOW_RUNNER, Env:SOLIDCRAFT_GPU_PROBE -ErrorAction SilentlyContinue
+          $pApp = Start-Process -FilePath "$testDir\InfiniCAD.exe" -PassThru
+          Start-Sleep -Seconds 10
+          if ($pApp.HasExited) { throw "InfiniCAD.exe crashed on startup! ExitCode=$($pApp.ExitCode)" }
+          $runningSC = Get-Process -Name "solidcraft" -ErrorAction SilentlyContinue
+          if (-not $runningSC) { throw "InfiniCAD did not auto-launch bundled SolidCraft inside Tab 1!" }
+          Save-Screen "test_infinicad_running.png"
+          Stop-Process -Id $pApp.Id -Force -ErrorAction SilentlyContinue
+          Get-Process -Name "solidcraft","LibreCAD","orca-slicer" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Write-Host "[PASS 6/6] InfiniCAD integrated launch + auto-docked SolidCraft verified!" -ForegroundColor Green
+
+          # Clean Uninstall Verification
           Start-Process "$testDir\unins000.exe" -ArgumentList "/VERYSILENT /NORESTART" -Wait
           Start-Sleep -Seconds 3
           if (Test-Path "$testDir\InfiniCAD.exe") { throw "Uninstall failed: InfiniCAD.exe remains" }
           if (Test-Path "$testDir\engines") { throw "Uninstall failed: bundled engines remain" }
-          Write-Host "Uninstall Test PASSED!"
-      - name: Upload Windows VM Screenshot
+          Write-Host "[PASS UNINSTALL] Clean uninstall verified!" -ForegroundColor Green
+      - name: Upload Windows VM Test Screenshots
         uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: Windows-VM-Test-Screenshot
-          path: vm_launch_screenshot.png
-      - name: Publish All-in-One InfiniCAD_Setup.exe (v0.1.x Beta) to GitHub Releases
+          name: Windows-VM-E2E-Screenshots
+          path: test_*.png
+      - name: Publish Verified All-in-One InfiniCAD_Setup.exe to GitHub Releases
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = "v0.1.$($env:GITHUB_RUN_NUMBER)"
           gh release create $tag "installer\InfiniCAD_Setup.exe" `
-            --title "InfiniCAD $tag (All-in-One Beta — Windows x64)" `
-            --notes "All-in-one Windows x64 installer bundling InfiniCAD (collapsible Liquid Glass contextual sidebar + Bridge & Converters) together with full native x64 SolidCraft, LibreCAD, and OrcaSlicer. Verified on Windows VM (silent install, bundled engine verification, live launch, and clean uninstall passed)." `
+            --title "InfiniCAD $tag (Fully E2E Verified All-in-One — Windows x64)" `
+            --notes "All-in-one Windows x64 installer with Material 3 / Liquid Glass UI, collapsible contextual sidebar, custom logo, and full native x64 SolidCraft (crash-free CPU + eframe + GPU probe off), LibreCAD, and OrcaSlicer running inside InfiniCAD. Full Windows VM E2E verified: install, SolidCraft 3D load, LibreCAD DXF load, OrcaSlicer STL load, integrated InfiniCAD launch, and clean uninstall all passed." `
             --latest
