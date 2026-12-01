@@ -20,16 +20,13 @@ use wry::{WebContext, WebViewBuilder};
 use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
 use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
-use windows_sys::Win32::Foundation::CloseHandle;
-use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
-};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClientRect, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
-    IsIconic, IsWindow, IsWindowVisible, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    GWLP_HWNDPARENT, GWL_EXSTYLE, GWL_STYLE, HWND_TOP, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOWNOACTIVATE, WS_CAPTION, WS_EX_APPWINDOW,
-    WS_EX_TOOLWINDOW, WS_MAXIMIZE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
+    EnumWindows, GetClientRect, GetWindowLongPtrW, GetWindowRect, GetWindowTextW,
+    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, GWLP_HWNDPARENT, GWL_EXSTYLE, GWL_STYLE, HWND_TOP,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOWNOACTIVATE,
+    WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_MAXIMIZE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+    WS_SYSMENU, WS_THICKFRAME,
 };
 
 const TOP_BAR_H: i32 = 46;
@@ -712,6 +709,7 @@ fn find_file_recursive(dir: &Path, target_lower: &str) -> Option<PathBuf> {
 
 struct EnumCtx {
     pids: HashSet<u32>,
+    title_hint: String,
     main_hwnd: HWND,
     best_hwnd: HWND,
     best_area: i64,
@@ -724,7 +722,18 @@ unsafe extern "system" fn enum_windows_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
     }
     let mut pid: u32 = 0;
     GetWindowThreadProcessId(hwnd, &mut pid);
-    if !ctx.pids.contains(&pid) {
+    let mut matched = ctx.pids.contains(&pid);
+    if !matched && !ctx.title_hint.is_empty() {
+        let mut buf = [0u16; 256];
+        let n = GetWindowTextW(hwnd, buf.as_mut_ptr(), 256);
+        if n > 0 {
+            let title = String::from_utf16_lossy(&buf[..n as usize]).to_lowercase();
+            if !title.contains("infinicad") && title.contains(&ctx.title_hint) {
+                matched = true;
+            }
+        }
+    }
+    if !matched {
         return 1;
     }
     let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
@@ -743,29 +752,17 @@ unsafe extern "system" fn enum_windows_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
 fn find_main_window(root_pid: u32, exe_stem: &str, main_hwnd: HWND) -> HWND {
     let mut pids = HashSet::new();
     pids.insert(root_pid);
-    let target_exe = format!("{}.exe", exe_stem.to_lowercase());
-    unsafe {
-        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if !snap.is_null() && snap != (-1isize as _) {
-            let mut pe: PROCESSENTRY32W = std::mem::zeroed();
-            pe.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-            if Process32FirstW(snap, &mut pe) != 0 {
-                loop {
-                    let len = pe.szExeFile.iter().position(|&c| c == 0).unwrap_or(pe.szExeFile.len());
-                    let name = String::from_utf16_lossy(&pe.szExeFile[..len]).to_lowercase();
-                    if name == target_exe || pe.th32ParentProcessID == root_pid {
-                        pids.insert(pe.th32ProcessID);
-                    }
-                    if Process32NextW(snap, &mut pe) == 0 {
-                        break;
-                    }
-                }
-            }
-            CloseHandle(snap);
-        }
+    let hint = match exe_stem.to_lowercase().as_str() {
+        s if s.contains("solidcraft") => "solidcraft",
+        s if s.contains("cadcraft") => "cadcraft",
+        s if s.contains("orca") => "orca",
+        s if s.contains("gridcraft") => "gridcraft",
+        _ => "",
     }
+    .to_string();
     let mut ctx = EnumCtx {
         pids,
+        title_hint: hint,
         main_hwnd,
         best_hwnd: std::ptr::null_mut(),
         best_area: 0,
@@ -828,8 +825,7 @@ fn main() {
 
     let window = WindowBuilder::new()
         .with_title("InfiniCAD v0.2-beta (Rust) — SolidCraft · CADCraft · OrcaSlicer · GridCraft")
-        .with_inner_size(LogicalSize::new(1280.0, 820.0))
-        .with_maximized(true)
+        .with_inner_size(LogicalSize::new(1000.0, 700.0))
         .build(&event_loop)
         .expect("Failed to create InfiniCAD window");
 
