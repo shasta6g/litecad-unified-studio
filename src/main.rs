@@ -22,7 +22,7 @@ use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetClientRect, GetWindowLongPtrW, GetWindowRect, GetWindowTextW,
-    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, SetWindowLongPtrW,
+    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed, SetWindowLongPtrW,
     SetWindowPos, ShowWindow, GWLP_HWNDPARENT, GWL_EXSTYLE, GWL_STYLE, HWND_TOP,
     SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOWNOACTIVATE,
     WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_MAXIMIZE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
@@ -774,10 +774,9 @@ fn find_main_window(root_pid: u32, exe_stem: &str, main_hwnd: HWND) -> HWND {
 }
 
 unsafe fn attach_window_inside(hwnd: HWND, owner_hwnd: HWND) {
-    // Un-maximize and temporarily hide so Windows reliably removes the taskbar button and applies new bounds
-    ShowWindow(hwnd, SW_RESTORE);
-    ShowWindow(hwnd, SW_HIDE);
-
+    if IsZoomed(hwnd) != 0 {
+        ShowWindow(hwnd, SW_RESTORE);
+    }
     let mut style = GetWindowLongPtrW(hwnd, GWL_STYLE);
     style &= !((WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_MAXIMIZE) as isize);
     SetWindowLongPtrW(hwnd, GWL_STYLE, style);
@@ -820,6 +819,13 @@ fn push_project_notes(st: &AppState, notes_webview: &wry::WebView) {
 }
 
 fn main() {
+    std::panic::set_hook(Box::new(|info| {
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            let dir = PathBuf::from(local).join("InfiniCAD");
+            let _ = fs::create_dir_all(&dir);
+            let _ = fs::write(dir.join("crash.log"), format!("{info}\n"));
+        }
+    }));
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy: EventLoopProxy<UserEvent> = event_loop.create_proxy();
 
@@ -915,7 +921,7 @@ fn main() {
                 *control_flow = ControlFlow::Exit;
             }
             Event::WindowEvent { event: WindowEvent::Resized(_) | WindowEvent::Moved(_) | WindowEvent::Focused(true), .. } => {
-                if let Ok(mut st) = state.lock() {
+                if let Ok(mut st) = state.try_lock() {
                     st.sync_active_docked(true);
                 }
             }

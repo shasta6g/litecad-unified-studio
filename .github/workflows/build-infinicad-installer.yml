@@ -143,7 +143,7 @@ jobs:
           Remove-Item Env:SOLIDCRAFT_SAFE_MODE, Env:SOLIDCRAFT_RENDERER, Env:SOLIDCRAFT_WINDOW_RUNNER, Env:SOLIDCRAFT_GPU_PROBE -ErrorAction SilentlyContinue
           $pApp = Start-Process -FilePath "$testDir\InfiniCAD.exe" -PassThru
           Start-Sleep -Seconds 10
-          if ($pApp.HasExited) { throw "Pure Rust InfiniCAD.exe crashed on startup! ExitCode=$($pApp.ExitCode)" }
+          if ($pApp.HasExited) { $cl = Join-Path $env:LOCALAPPDATA "InfiniCAD\crash.log"; if (Test-Path $cl) { Write-Host "CRASH_LOG:" (Get-Content $cl -Raw) }; throw "Pure Rust InfiniCAD.exe crashed on startup! ExitCode=$($pApp.ExitCode)" }
           $runningSC = Get-Process -Name "solidcraft" -ErrorAction SilentlyContinue
           if (-not $runningSC) { throw "InfiniCAD did not auto-launch bundled SolidCraft!" }
           $projDir = Join-Path $env:USERPROFILE "Documents\InfiniCAD\Projects\Default_Project"
