@@ -91,5 +91,8 @@ Write-Host "Compiling All-in-One InfiniCAD_Setup.exe via Inno Setup..." -Foregro
 $isccCmd = Get-Command iscc -ErrorAction SilentlyContinue
 $iscc = if ($isccCmd) { $isccCmd.Source } elseif (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") { "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" } elseif (Test-Path "${env:ProgramFiles}\Inno Setup 6\ISCC.exe") { "${env:ProgramFiles}\Inno Setup 6\ISCC.exe" } else { $null }
 if (-not $iscc) { throw "Inno Setup ISCC.exe not found" }
-& $iscc "InfiniCAD.iss"
-Write-Host ("Built Pure Rust All-in-One InfiniCAD_Setup.exe: {0:N2} MB" -f ((Get-Item "installer\InfiniCAD_Setup.exe").Length / 1MB)) -ForegroundColor Green
+$ver = if ($env:INFINICAD_VERSION) { $env:INFINICAD_VERSION } else { "v0.2-beta" }
+& $iscc "/DAppVer=$ver" "InfiniCAD.iss"
+if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
+$outExe = "installer\InfiniCAD_${ver}_Setup.exe"
+Write-Host ("Built Pure Rust All-in-One ${outExe}: {0:N2} MB" -f ((Get-Item $outExe).Length / 1MB)) -ForegroundColor Green

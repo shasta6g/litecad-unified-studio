@@ -1,7 +1,11 @@
+#ifndef AppVer
+  #define AppVer "v0.2-beta"
+#endif
+
 [Setup]
 AppId={{7B4E8A19-4F2C-4D9A-9E61-1F8C3B2A9012}
 AppName=InfiniCAD
-AppVersion=0.2-beta (Rust)
+AppVersion={#AppVer}
 AppPublisher=InfiniCAD Contributors
 DefaultDirName={autopf}\InfiniCAD
 DefaultGroupName=InfiniCAD
@@ -16,7 +20,7 @@ DisableWelcomePage=no
 DisableProgramGroupPage=yes
 Uninstallable=yes
 OutputDir=installer
-OutputBaseFilename=InfiniCAD_Setup
+OutputBaseFilename=InfiniCAD_{#AppVer}_Setup
 Compression=lzma2/fast
 SolidCompression=no
 LZMANumBlockThreads=4

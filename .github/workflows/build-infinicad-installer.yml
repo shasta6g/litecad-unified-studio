@@ -21,6 +21,7 @@ jobs:
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INFINICAD_VERSION: v0.2.${{ github.run_number }}
         run: ./Build_InfiniCAD_Installer.ps1
       - name: Full 7-Stage Windows VM E2E Test (Rust Host + SolidCraft + CADCraft + OrcaSlicer + GridCraft BOM + Uninstall)
         shell: pwsh
@@ -44,8 +45,11 @@ jobs:
           Write-Host "[PASS 1/7] Pure Rust InfiniCAD.exe verified native x64 PE" -ForegroundColor Green
 
           # 2. Silent All-in-One Install & 4-Engine Verification
+          $ver = "v0.2.$($env:GITHUB_RUN_NUMBER)"
+          $setupExe = "installer\InfiniCAD_${ver}_Setup.exe"
+          if (-not (Test-Path $setupExe)) { throw "Expected versioned installer missing: $setupExe" }
           $testDir = "C:\InfiniCAD_VMTest"
-          Start-Process "installer\InfiniCAD_Setup.exe" -ArgumentList "/VERYSILENT /NORESTART /DIR=`"$testDir`"" -Wait
+          Start-Process $setupExe -ArgumentList "/VERYSILENT /NORESTART /DIR=`"$testDir`"" -Wait
           foreach ($f in @("InfiniCAD.exe", "unins000.exe", "Uninstall_InfiniCAD.ps1", "assets\shell.html", "assets\notes.html", "assets\vectorizer.html", "assets\logo.png", "assets\infinicad.ico")) {
               if (-not (Test-Path "$testDir\$f")) { throw "Install missing $f" }
           }
@@ -169,7 +173,7 @@ jobs:
 
           # Upgrade-Over-Previous-Version Auto-Uninstall Test
           Write-Host "Testing automatic uninstall of previous version during re-install..." -ForegroundColor Cyan
-          Start-Process "installer\InfiniCAD_Setup.exe" -ArgumentList "/VERYSILENT /NORESTART /DIR=`"$testDir`"" -Wait
+          Start-Process $setupExe -ArgumentList "/VERYSILENT /NORESTART /DIR=`"$testDir`"" -Wait
           if (-not (Test-Path "$testDir\InfiniCAD.exe")) { throw "Re-install over previous version failed!" }
           if (-not (Test-Path (Join-Path $projDir "infinicad_project.json"))) { throw "Upgrade wiped user project ledger!" }
           Write-Host "[PASS UPGRADE] Auto-uninstall of previous version + project preservation verified!" -ForegroundColor Green
@@ -192,7 +196,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = "v0.2.$($env:GITHUB_RUN_NUMBER)"
-          gh release create $tag "installer\InfiniCAD_Setup.exe" `
+          gh release create $tag "installer\InfiniCAD_${tag}_Setup.exe" `
             --title "InfiniCAD $tag (Pure Rust All-in-One — SolidCraft + CADCraft + OrcaSlicer + GridCraft BOM)" `
             --notes "100% Pure Rust InfiniCAD host (zero .NET required) with Material 3 / Liquid Glass UI, collapsible contextual sidebar, custom logo, and bundled native Windows x64 SolidCraft (3D CAD, crash-free default), CADCraft (2D DXF/DWG), OrcaSlicer (3D slicer), and GridCraft (auto-updating & manually editable BOM). All 7 Windows VM E2E checks passed." `
             --latest
