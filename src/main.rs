@@ -818,6 +818,26 @@ fn push_project_notes(st: &AppState, notes_webview: &wry::WebView) {
     send_notes_js(notes_webview, &payload);
 }
 
+fn serve_asset(app_dir: &Path, uri_path: &str) -> wry::http::Response<std::borrow::Cow<'static, [u8]>> {
+    let clean = uri_path.trim_start_matches('/').split('?').next().unwrap_or("shell.html");
+    let fname = if clean.is_empty() { "shell.html" } else { clean };
+    let path = resolve_asset(app_dir, fname);
+    let mime = match path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase().as_str() {
+        "html" => "text/html; charset=utf-8",
+        "png" => "image/png",
+        "ico" => "image/x-icon",
+        "svg" => "image/svg+xml",
+        "js" => "application/javascript",
+        "css" => "text/css",
+        _ => "application/octet-stream",
+    };
+    let bytes = fs::read(&path).unwrap_or_else(|_| b"Asset not found".to_vec());
+    wry::http::Response::builder()
+        .header("Content-Type", mime)
+        .body(std::borrow::Cow::Owned(bytes))
+        .unwrap()
+}
+
 fn main() {
     std::panic::set_hook(Box::new(|info| {
         if let Ok(local) = std::env::var("LOCALAPPDATA") {
@@ -856,12 +876,13 @@ fn main() {
     let _ = fs::create_dir_all(&wv_data);
 
     let mut web_context = WebContext::new(Some(wv_data));
-    let shell_path = resolve_asset(&app_dir, "shell.html");
-    let shell_url = format!("file:///{}", shell_path.to_string_lossy().replace('\\', "/"));
-
+    let proto_dir1 = app_dir.clone();
     let ipc_proxy = proxy.clone();
     let webview = WebViewBuilder::with_web_context(&mut web_context)
-        .with_url(&shell_url)
+        .with_custom_protocol("infinicad".into(), move |_id, request| {
+            serve_asset(&proto_dir1, request.uri().path())
+        })
+        .with_url("http://infinicad.localhost/shell.html")
         .with_ipc_handler(move |req| {
             let _ = ipc_proxy.send_event(UserEvent::Ipc(req.body().to_string()));
         })
@@ -888,11 +909,13 @@ fn main() {
     let wv_notes_data = PathBuf::from(&local_app).join("InfiniCAD").join("WebView2_Notes");
     let _ = fs::create_dir_all(&wv_notes_data);
     let mut notes_ctx = WebContext::new(Some(wv_notes_data));
-    let notes_path = resolve_asset(&app_dir, "notes.html");
-    let notes_url = format!("file:///{}", notes_path.to_string_lossy().replace('\\', "/"));
+    let proto_dir2 = app_dir.clone();
     let notes_proxy = proxy.clone();
     let notes_webview = WebViewBuilder::with_web_context(&mut notes_ctx)
-        .with_url(&notes_url)
+        .with_custom_protocol("infinicad".into(), move |_id, request| {
+            serve_asset(&proto_dir2, request.uri().path())
+        })
+        .with_url("http://infinicad.localhost/notes.html")
         .with_ipc_handler(move |req| {
             let _ = notes_proxy.send_event(UserEvent::NotesIpc(req.body().to_string()));
         })
