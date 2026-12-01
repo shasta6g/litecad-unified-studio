@@ -115,17 +115,22 @@ jobs:
           endsolid cube
           "@ | Set-Content -Path $stlPath -Encoding ASCII
 
-          # 3. Test SolidCraft opening a 3D model under InfiniCAD's crash-free CPU environment
-          Write-Host "Testing SolidCraft with STL model under SOLIDCRAFT_RENDERER=cpu + eframe + GPU_PROBE=off..." -ForegroundColor Cyan
+          # 3. Test SolidCraft opening a 3D model under InfiniCAD's crash-free Safe CPU environment
+          Write-Host "Testing SolidCraft with STL model under SOLIDCRAFT_SAFE_MODE=1 + SOLIDCRAFT_RENDERER=cpu + eframe + GPU_PROBE=off..." -ForegroundColor Cyan
+          $env:SOLIDCRAFT_SAFE_MODE = "1"
           $env:SOLIDCRAFT_RENDERER = "cpu"
           $env:SOLIDCRAFT_WINDOW_RUNNER = "eframe"
           $env:SOLIDCRAFT_GPU_PROBE = "off"
           $scCrashDir = Join-Path $env:LOCALAPPDATA "SolidCraft\crashes"
           if (Test-Path $scCrashDir) { Remove-Item $scCrashDir -Recurse -Force -ErrorAction SilentlyContinue }
-          $pSC = Start-Process -FilePath $sc.FullName -ArgumentList "`"$stlPath`"" -WorkingDirectory $sc.DirectoryName -PassThru
+          $pSC = Start-Process -FilePath $sc.FullName -ArgumentList "--safe-mode `"$stlPath`"" -WorkingDirectory $sc.DirectoryName -PassThru
           Start-Sleep -Seconds 12
           if ($pSC.HasExited) { throw "SolidCraft crashed loading model! ExitCode=$($pSC.ExitCode)" }
-          if ((Test-Path $scCrashDir) -and ((Get-ChildItem $scCrashDir).Count -gt 0)) { throw "SolidCraft generated a crash report!" }
+          if ((Test-Path $scCrashDir) -and ((Get-ChildItem $scCrashDir -Recurse -File).Count -gt 0)) {
+              Write-Host "=== SOLIDCRAFT CRASH REPORT CONTENTS ===" -ForegroundColor Red
+              Get-ChildItem $scCrashDir -Recurse -File | ForEach-Object { Write-Host $_.FullName; Get-Content $_.FullName -TotalCount 40 | Out-Host }
+              throw "SolidCraft generated a crash report!"
+          }
           Save-Screen "test_solidcraft_model.png"
           Stop-Process -Id $pSC.Id -Force -ErrorAction SilentlyContinue
           Write-Host "[PASS 3/6] SolidCraft loaded 3D model with ZERO crashes!" -ForegroundColor Green
@@ -150,7 +155,7 @@ jobs:
 
           # 6. Test Full InfiniCAD Integrated Launch (Host + Auto-Docked SolidCraft + Liquid Glass Sidebar)
           Write-Host "Testing full integrated InfiniCAD.exe launch..." -ForegroundColor Cyan
-          Remove-Item Env:SOLIDCRAFT_RENDERER, Env:SOLIDCRAFT_WINDOW_RUNNER, Env:SOLIDCRAFT_GPU_PROBE -ErrorAction SilentlyContinue
+          Remove-Item Env:SOLIDCRAFT_SAFE_MODE, Env:SOLIDCRAFT_RENDERER, Env:SOLIDCRAFT_WINDOW_RUNNER, Env:SOLIDCRAFT_GPU_PROBE -ErrorAction SilentlyContinue
           $pApp = Start-Process -FilePath "$testDir\InfiniCAD.exe" -PassThru
           Start-Sleep -Seconds 10
           if ($pApp.HasExited) { throw "InfiniCAD.exe crashed on startup! ExitCode=$($pApp.ExitCode)" }

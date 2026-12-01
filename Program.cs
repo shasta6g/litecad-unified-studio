@@ -335,16 +335,19 @@ sealed class InfiniCADUnifiedForm : Form
                 // Official crash-free CPU software renderer (avoids Windows D3D12/Vulkan TDR GPU driver crashes)
                 psi.Environment["SOLIDCRAFT_RENDERER"] = "cpu";
                 psi.Environment["SOLIDCRAFT_GPU_PROBE"] = "off";
+                psi.Environment["SOLIDCRAFT_SAFE_MODE"] = "1";
                 psi.Environment.Remove("WGPU_BACKEND");
             }
             else if (_scRenderer == "vulkan")
             {
                 psi.Environment.Remove("SOLIDCRAFT_RENDERER");
+                psi.Environment.Remove("SOLIDCRAFT_SAFE_MODE");
                 psi.Environment["WGPU_BACKEND"] = "vulkan";
             }
             else if (_scRenderer == "dx12")
             {
                 psi.Environment.Remove("SOLIDCRAFT_RENDERER");
+                psi.Environment.Remove("SOLIDCRAFT_SAFE_MODE");
                 psi.Environment["WGPU_BACKEND"] = "dx12";
             }
         }
