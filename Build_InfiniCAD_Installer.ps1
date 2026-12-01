@@ -1,12 +1,13 @@
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
-Write-Host "=== InfiniCAD v0.1-beta — All-in-One Windows x64 Builder (InfiniCAD + SolidCraft + LibreCAD + OrcaSlicer) ===" -ForegroundColor Cyan
+Write-Host "=== InfiniCAD v0.1-beta — All-in-One Windows x64 Builder (InfiniCAD + SolidCraft + CADCraft + OrcaSlicer) ===" -ForegroundColor Cyan
 
 if (Test-Path "dist") { Remove-Item -Recurse -Force "dist" }
 if (Test-Path "installer") { Remove-Item -Recurse -Force "installer" }
 
 # 1. Build InfiniCAD Host (win-x64)
 dotnet publish InfiniCAD.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o dist
+if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
 
 if (-not (Test-Path "dist\assets\index.html") -and (Test-Path "assets\index.html")) {
     New-Item -ItemType Directory -Force -Path "dist\assets" | Out-Null
@@ -41,27 +42,19 @@ Remove-Item $scZip -Force
 $scExe = Get-ChildItem $scDest -Recurse -Filter "solidcraft.exe" | Where-Object { $_.Name -notmatch "cli" } | Select-Object -First 1 -ExpandProperty FullName
 Assert-PE64 $scExe "SolidCraft"
 
-# 3. Bundle Full Native Windows x64 LibreCAD
-Write-Host "[2/3] Downloading & bundling full native x64 LibreCAD..." -ForegroundColor Yellow
-$lcRel = Invoke-RestMethod "https://api.github.com/repos/LibreCAD/LibreCAD/releases/latest" -Headers $headers
-$lcAsset = $lcRel.assets | Where-Object { $_.name -match "win64.*msvc\.exe$" } | Select-Object -First 1
-if (-not $lcAsset) { $lcAsset = $lcRel.assets | Where-Object { $_.name -match "win64.*\.exe$" } | Select-Object -First 1 }
-if (-not $lcAsset) { throw "Could not find LibreCAD win64 installer in latest release" }
-$lcInstaller = Join-Path $tmpDir $lcAsset.name
-Invoke-WebRequest $lcAsset.browser_download_url -OutFile $lcInstaller -Headers $headers
-$lcDest = "dist\engines\librecad"
-New-Item -ItemType Directory -Force -Path $lcDest | Out-Null
-& 7z x $lcInstaller "-o$lcDest" -y | Out-Null
-Remove-Item (Join-Path $lcDest '$PLUGINSDIR') -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item (Join-Path $lcDest 'Uninstall.exe') -Force -ErrorAction SilentlyContinue
-$lcExe = Get-ChildItem $lcDest -Recurse -Filter "LibreCAD.exe" | Select-Object -First 1 -ExpandProperty FullName
-if (-not $lcExe) {
-    $absLcDest = (Resolve-Path $lcDest).Path
-    Start-Process -FilePath $lcInstaller -ArgumentList "/S /D=$absLcDest" -Wait
-    $lcExe = Get-ChildItem $lcDest -Recurse -Filter "LibreCAD.exe" | Select-Object -First 1 -ExpandProperty FullName
-}
-Remove-Item $lcInstaller -Force
-Assert-PE64 $lcExe "LibreCAD"
+# 3. Bundle Full Native Windows x64 CADCraft (replaces LibreCAD)
+Write-Host "[2/3] Downloading & bundling full native x64 CADCraft..." -ForegroundColor Yellow
+$ccRel = Invoke-RestMethod "https://api.github.com/repos/storytold/cadcraft/releases/latest" -Headers $headers
+$ccAsset = $ccRel.assets | Where-Object { $_.name -match "^cadcraft-.*windows-x64-portable\.zip$" -or $_.name -eq "cadcraft-windows-x64-portable.zip" } | Select-Object -First 1
+if (-not $ccAsset) { throw "Could not find CADCraft Windows x64 portable zip in latest release" }
+$ccZip = Join-Path $tmpDir $ccAsset.name
+Invoke-WebRequest $ccAsset.browser_download_url -OutFile $ccZip -Headers $headers
+$ccDest = "dist\engines\cadcraft"
+New-Item -ItemType Directory -Force -Path $ccDest | Out-Null
+& 7z x $ccZip "-o$ccDest" -y | Out-Null
+Remove-Item $ccZip -Force
+$ccExe = Get-ChildItem $ccDest -Recurse -Filter "cadcraft.exe" | Where-Object { $_.Name -notmatch "cli" } | Select-Object -First 1 -ExpandProperty FullName
+Assert-PE64 $ccExe "CADCraft"
 
 # 4. Bundle Full Native Windows x64 OrcaSlicer
 Write-Host "[3/3] Downloading & bundling full native x64 OrcaSlicer..." -ForegroundColor Yellow

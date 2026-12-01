@@ -107,7 +107,7 @@ sealed class InfiniCADUnifiedForm : Form
 
     public InfiniCADUnifiedForm()
     {
-        Text = "InfiniCAD v0.1-beta — SolidCraft · LibreCAD · OrcaSlicer";
+        Text = "InfiniCAD v0.1-beta — SolidCraft · CADCraft · OrcaSlicer";
         Width = 1560;
         Height = 950;
         StartPosition = FormStartPosition.CenterScreen;
@@ -128,16 +128,16 @@ sealed class InfiniCADUnifiedForm : Form
 
         _tabs.DrawItem += OnDrawTabItem;
 
-        // EXACT TAB ORDER: 1. SolidCraft -> 2. LibreCAD -> 3. OrcaSlicer -> 4. Bridge & Converters
+        // EXACT TAB ORDER: 1. SolidCraft -> 2. CADCraft -> 3. OrcaSlicer -> 4. Bridge & Converters
         // ALL THREE run the FULL NATIVE Windows x64 Desktop executables owned & contained inside InfiniCAD!
-        foreach (var eng in new[] { "SolidCraft", "LibreCAD", "OrcaSlicer" })
+        foreach (var eng in new[] { "SolidCraft", "CADCraft", "OrcaSlicer" })
         {
             var tp = new TabPage(eng) { BackColor = Color.FromArgb(11, 16, 27) };
             var host = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(11, 16, 27) };
             var accent = eng switch
             {
                 "SolidCraft" => Color.FromArgb(14, 165, 233),
-                "LibreCAD" => Color.FromArgb(16, 185, 129),
+                "CADCraft" => Color.FromArgb(16, 185, 129),
                 _ => Color.FromArgb(20, 184, 166)
             };
             var lbl = new Label
@@ -236,7 +236,7 @@ sealed class InfiniCADUnifiedForm : Form
             Color accent = tab.Text switch
             {
                 "SolidCraft" => Color.FromArgb(56, 189, 248),
-                "LibreCAD" => Color.FromArgb(52, 211, 153),
+                "CADCraft" => Color.FromArgb(52, 211, 153),
                 "OrcaSlicer" => Color.FromArgb(45, 212, 191),
                 _ => Color.FromArgb(129, 140, 248)
             };
@@ -362,7 +362,7 @@ sealed class InfiniCADUnifiedForm : Form
         var appDir = AppContext.BaseDirectory;
 
         // 1. Prefer bundled {app}\engines\<engine>, then %LocalAppData%\InfiniCAD\engines\<engine>
-        var pattern = engine switch { "SolidCraft" => "solidcraft.exe", "LibreCAD" => "LibreCAD.exe", "OrcaSlicer" => "orca-slicer.exe", _ => "*.exe" };
+        var pattern = engine switch { "SolidCraft" => "solidcraft.exe", "CADCraft" => "cadcraft.exe", "OrcaSlicer" => "orca-slicer.exe", _ => "*.exe" };
         foreach (var rootDir in new[] { Path.Combine(appDir, "engines", engine.ToLowerInvariant()), Path.Combine(_localEnginesDir, engine.ToLowerInvariant()) })
         {
             if (!Directory.Exists(rootDir)) continue;
@@ -375,7 +375,7 @@ sealed class InfiniCADUnifiedForm : Form
         string[] paths = engine switch
         {
             "SolidCraft" => new[] { Path.Combine(pf, "SolidCraft", "solidcraft.exe"), Path.Combine(local, "Programs", "SolidCraft", "solidcraft.exe"), Path.Combine(local, "SolidCraft", "solidcraft.exe") },
-            "LibreCAD"   => new[] { Path.Combine(pf86, "LibreCAD", "LibreCAD.exe"), Path.Combine(pf, "LibreCAD", "LibreCAD.exe") },
+            "CADCraft"   => new[] { Path.Combine(pf86, "CADCraft", "cadcraft.exe"), Path.Combine(pf, "CADCraft", "cadcraft.exe") },
             "OrcaSlicer" => new[] { Path.Combine(pf, "OrcaSlicer", "orca-slicer.exe"), Path.Combine(local, "Programs", "OrcaSlicer", "orca-slicer.exe"), Path.Combine(pf86, "OrcaSlicer", "orca-slicer.exe") },
             _ => Array.Empty<string>()
         };
@@ -573,7 +573,7 @@ sealed class InfiniCADUnifiedForm : Form
                                 engines = new Dictionary<string, string?>
                                 {
                                     ["SolidCraft"] = FindEngineExe("SolidCraft"),
-                                    ["LibreCAD"] = FindEngineExe("LibreCAD"),
+                                    ["CADCraft"] = FindEngineExe("CADCraft"),
                                     ["OrcaSlicer"] = FindEngineExe("OrcaSlicer")
                                 }
                             });
@@ -606,8 +606,8 @@ sealed class InfiniCADUnifiedForm : Form
             sb.Append("$a = $rel.assets | Where-Object { $_.name -match '^solidcraft-.*windows-x64-portable\\.zip$' -or $_.name -eq 'solidcraft-windows-x64-portable.zip' } | Select-Object -First 1; ");
             sb.Append($"if ($a) {{ $z = Join-Path $env:TEMP $a.name; Invoke-WebRequest $a.browser_download_url -OutFile $z; New-Item -ItemType Directory -Force -Path '{scDest}' | Out-Null; Expand-Archive -Path $z -DestinationPath '{scDest}' -Force; Remove-Item $z -Force; Write-Host 'SolidCraft x64 installed!' -ForegroundColor Green }} else {{ Write-Host 'Could not find SolidCraft x64 portable zip' -ForegroundColor Red }}; ");
         }
-        if (onlyEngine == null || onlyEngine == "LibreCAD")
-            sb.Append("Write-Host '[LibreCAD] Installing official LibreCAD...' -ForegroundColor Yellow; winget install --id LibreCAD.LibreCAD -e --accept-source-agreements --accept-package-agreements; ");
+        if (onlyEngine == null || onlyEngine == "CADCraft")
+            sb.Append("Write-Host '[CADCraft] Installing official CADCraft...' -ForegroundColor Yellow; $ccRel = Invoke-RestMethod 'https://api.github.com/repos/storytold/cadcraft/releases/latest' -Headers @{'User-Agent'='InfiniCAD'}; $ca = $ccRel.assets | Where-Object { $_.name -match '^cadcraft-.*windows-x64-portable\\.zip$' } | Select-Object -First 1; if ($ca) { $cz = Join-Path $env:TEMP $ca.name; Invoke-WebRequest $ca.browser_download_url -OutFile $cz; New-Item -ItemType Directory -Force -Path '" + Path.Combine(_localEnginesDir, "cadcraft") + "' | Out-Null; Expand-Archive -Path $cz -DestinationPath '" + Path.Combine(_localEnginesDir, "cadcraft") + "' -Force; Remove-Item $cz -Force; Write-Host 'CADCraft x64 installed!' -ForegroundColor Green }; ");
         if (onlyEngine == null || onlyEngine == "OrcaSlicer")
             sb.Append("Write-Host '[OrcaSlicer] Installing official Windows x64 OrcaSlicer...' -ForegroundColor Yellow; winget install --id SoftFever.OrcaSlicer --architecture x64 -e --accept-source-agreements --accept-package-agreements; ");
         sb.Append("Write-Host 'Done! Click Refresh Status or switch tabs in InfiniCAD.' -ForegroundColor Green");
@@ -622,7 +622,7 @@ sealed class InfiniCADUnifiedForm : Form
         engines = new Dictionary<string, string?>
         {
             ["SolidCraft"] = FindEngineExe("SolidCraft"),
-            ["LibreCAD"] = FindEngineExe("LibreCAD"),
+            ["CADCraft"] = FindEngineExe("CADCraft"),
             ["OrcaSlicer"] = FindEngineExe("OrcaSlicer")
         }
     });
@@ -736,7 +736,7 @@ sealed class InfiniCADUnifiedForm : Form
             {
                 using var dlg = new OpenFileDialog
                 {
-                    Title = "Select Image to Trace → LibreCAD (.DXF) / .SVG",
+                    Title = "Select Image to Trace → CADCraft (.DXF) / .SVG",
                     Filter = "Images (*.png;*.jpg;*.jpeg;*.bmp;*.webp)|*.png;*.jpg;*.jpeg;*.bmp;*.webp|All Files (*.*)|*.*",
                     InitialDirectory = _workspaceDir
                 };
@@ -759,12 +759,12 @@ sealed class InfiniCADUnifiedForm : Form
             {
                 using var dlg = new OpenFileDialog
                 {
-                    Title = "Open .DXF in LibreCAD",
+                    Title = "Open .DXF in CADCraft",
                     Filter = "DXF Drawings (*.dxf)|*.dxf;*.DXF|All Files (*.*)|*.*",
                     InitialDirectory = _workspaceDir
                 };
                 if (dlg.ShowDialog(this) == DialogResult.OK)
-                    await EnsureDockedEngineAsync("LibreCAD", dlg.FileName);
+                    await EnsureDockedEngineAsync("CADCraft", dlg.FileName);
             }
             else if (msgType == "bridgeAction")
             {

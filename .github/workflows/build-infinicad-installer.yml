@@ -18,12 +18,12 @@ jobs:
           dotnet-version: '8.0.x'
       - name: Install Inno Setup
         run: choco install innosetup -y
-      - name: Build All-in-One InfiniCAD_Setup.exe (InfiniCAD + SolidCraft + LibreCAD + OrcaSlicer)
+      - name: Build All-in-One InfiniCAD_Setup.exe (InfiniCAD + SolidCraft + CADCraft + OrcaSlicer)
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ./Build_InfiniCAD_Installer.ps1
-      - name: Full Windows VM E2E Test (Install + SolidCraft STEP + LibreCAD DXF + OrcaSlicer STL + InfiniCAD App + Uninstall)
+      - name: Full Windows VM E2E Test (Install + SolidCraft STEP + CADCraft DXF + OrcaSlicer STL + InfiniCAD App + Uninstall)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -51,10 +51,10 @@ jobs:
               if (-not (Test-Path "$testDir\$f")) { throw "Install missing $f" }
           }
           $sc = Get-ChildItem "$testDir\engines\solidcraft" -Recurse -Filter "solidcraft.exe" | Where-Object { $_.Name -notmatch "cli" } | Select-Object -First 1
-          $lc = Get-ChildItem "$testDir\engines\librecad" -Recurse -Filter "LibreCAD.exe" | Select-Object -First 1
+          $lc = Get-ChildItem "$testDir\engines\cadcraft" -Recurse -Filter "cadcraft.exe" | Select-Object -First 1
           $or = Get-ChildItem "$testDir\engines\orcaslicer" -Recurse -Filter "orca-slicer.exe" | Select-Object -First 1
           if (-not $sc -or -not $lc -or -not $or) { throw "One or more bundled engines missing after install!" }
-          Write-Host "[PASS 2/6] All-in-one install verified (InfiniCAD + SolidCraft + LibreCAD + OrcaSlicer)" -ForegroundColor Green
+          Write-Host "[PASS 2/6] All-in-one install verified (InfiniCAD + SolidCraft + CADCraft + OrcaSlicer)" -ForegroundColor Green
 
           # Prepare real CAD test files (STEP, DXF, STL)
           $sampleDir = "C:\InfiniCAD_TestFiles"
@@ -136,14 +136,14 @@ jobs:
           Stop-Process -Id $pSC.Id -Force -ErrorAction SilentlyContinue
           Write-Host "[PASS 3/6] SolidCraft loaded 3D model with ZERO crashes!" -ForegroundColor Green
 
-          # 4. Test LibreCAD opening a 2D DXF drawing
-          Write-Host "Testing LibreCAD with 2D DXF..." -ForegroundColor Cyan
+          # 4. Test CADCraft opening a 2D DXF drawing
+          Write-Host "Testing CADCraft with 2D DXF..." -ForegroundColor Cyan
           $pLC = Start-Process -FilePath $lc.FullName -ArgumentList "`"$dxfPath`"" -WorkingDirectory $lc.DirectoryName -PassThru
           Start-Sleep -Seconds 8
-          if ($pLC.HasExited) { throw "LibreCAD crashed loading DXF! ExitCode=$($pLC.ExitCode)" }
+          if ($pLC.HasExited) { throw "CADCraft crashed loading DXF! ExitCode=$($pLC.ExitCode)" }
           Save-Screen "test_librecad_dxf.png"
           Stop-Process -Id $pLC.Id -Force -ErrorAction SilentlyContinue
-          Write-Host "[PASS 4/6] LibreCAD loaded 2D DXF with ZERO crashes!" -ForegroundColor Green
+          Write-Host "[PASS 4/6] CADCraft loaded 2D DXF with ZERO crashes!" -ForegroundColor Green
 
           # 5. Test OrcaSlicer opening a 3D STL model
           Write-Host "Testing OrcaSlicer with 3D STL..." -ForegroundColor Cyan
@@ -164,7 +164,7 @@ jobs:
           if (-not $runningSC) { throw "InfiniCAD did not auto-launch bundled SolidCraft inside Tab 1!" }
           Save-Screen "test_infinicad_running.png"
           Stop-Process -Id $pApp.Id -Force -ErrorAction SilentlyContinue
-          Get-Process -Name "solidcraft","LibreCAD","orca-slicer" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Get-Process -Name "solidcraft","cadcraft","orca-slicer" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           Write-Host "[PASS 6/6] InfiniCAD integrated launch + auto-docked SolidCraft verified!" -ForegroundColor Green
 
           # Clean Uninstall Verification
@@ -187,5 +187,5 @@ jobs:
           $tag = "v0.1.$($env:GITHUB_RUN_NUMBER)"
           gh release create $tag "installer\InfiniCAD_Setup.exe" `
             --title "InfiniCAD $tag (Fully E2E Verified All-in-One — Windows x64)" `
-            --notes "All-in-one Windows x64 installer with Material 3 / Liquid Glass UI, collapsible contextual sidebar, custom logo, and full native x64 SolidCraft (crash-free CPU + eframe + GPU probe off), LibreCAD, and OrcaSlicer running inside InfiniCAD. Full Windows VM E2E verified: install, SolidCraft 3D load, LibreCAD DXF load, OrcaSlicer STL load, integrated InfiniCAD launch, and clean uninstall all passed." `
+            --notes "All-in-one Windows x64 installer with Material 3 / Liquid Glass UI, collapsible contextual sidebar, custom logo, and full native x64 SolidCraft (crash-free CPU + eframe + GPU probe off), CADCraft, and OrcaSlicer running inside InfiniCAD. Full Windows VM E2E verified: install, SolidCraft 3D load, CADCraft DXF load, OrcaSlicer STL load, integrated InfiniCAD launch, and clean uninstall all passed." `
             --latest

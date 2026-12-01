@@ -151,7 +151,7 @@
     <!-- CONTEXTUAL ACTIONS: 1. SOLIDCRAFT TAB -->
     <div id="secSC" class="glass-card" style="display:flex; flex-direction:column; gap:7px;">
       <div class="section-label" style="color:#7dd3fc;">SolidCraft (3D CAD) Tools</div>
-      <button class="glass-btn accent-emerald" onclick="act('projectToLC')"><span>Project 3D → Open in LibreCAD</span><span>.DXF ↗</span></button>
+      <button class="glass-btn accent-emerald" onclick="act('projectToLC')"><span>Project 3D → Open in CADCraft</span><span>.DXF ↗</span></button>
       <div style="display:flex; gap:6px; align-items:center;">
         <select id="projViewSC" class="glass-select" style="flex:1;">
           <option value="top">Top View (XZ)</option>
@@ -175,8 +175,8 @@
 
     <!-- CONTEXTUAL ACTIONS: 2. LIBRECAD TAB -->
     <div id="secLC" class="glass-card hidden" style="display:flex; flex-direction:column; gap:7px;">
-      <div class="section-label" style="color:#6ee7b7;">LibreCAD (2D DXF) Tools</div>
-      <button class="glass-btn accent-amber" onclick="openImageTracer()"><span>Image → LibreCAD Vectorizer</span><span>.DXF / .SVG</span></button>
+      <div class="section-label" style="color:#6ee7b7;">CADCraft (2D DXF) Tools</div>
+      <button class="glass-btn accent-amber" onclick="openImageTracer()"><span>Image → CADCraft Vectorizer</span><span>.DXF / .SVG</span></button>
       <div style="border-top:1px solid rgba(255,255,255,0.1); padding-top:7px; margin-top:2px;">
         <div class="section-label" style="margin-bottom:5px;">3D Part → 2D Projection</div>
         <select id="projViewLC" class="glass-select" style="margin-bottom:6px;">
@@ -185,12 +185,12 @@
           <option value="right">Right View (YZ Plane)</option>
         </select>
         <div style="display:flex; gap:6px;">
-          <button class="glass-btn accent-emerald" style="flex:1;" onclick="act('projectToLC')"><span>Project → LibreCAD</span><span>.DXF</span></button>
+          <button class="glass-btn accent-emerald" style="flex:1;" onclick="act('projectToLC')"><span>Project → CADCraft</span><span>.DXF</span></button>
           <button class="glass-btn" style="width:auto; padding:8px 10px;" onclick="act('saveProjSvg')">.SVG</button>
         </div>
       </div>
-      <button class="glass-btn" onclick="post({type:'openDxfDialog'})"><span>Open .DXF File in LibreCAD</span><span>📂</span></button>
-      <button class="glass-btn" onclick="launch('LibreCAD')"><span>Relaunch / Re-dock LibreCAD</span><span>↻</span></button>
+      <button class="glass-btn" onclick="post({type:'openDxfDialog'})"><span>Open .DXF File in CADCraft</span><span>📂</span></button>
+      <button class="glass-btn" onclick="launch('CADCraft')"><span>Relaunch / Re-dock CADCraft</span><span>↻</span></button>
     </div>
 
     <!-- CONTEXTUAL ACTIONS: 3. ORCASLICER TAB -->
@@ -206,7 +206,7 @@
     <div id="secBR" class="glass-card hidden" style="display:flex; flex-direction:column; gap:7px;">
       <div class="section-label" style="color:#a5b4fc;">Quick Switch Native Apps</div>
       <button class="glass-btn accent-sky" onclick="switchTab('SolidCraft')"><span>1. SolidCraft (3D CAD)</span><span>→</span></button>
-      <button class="glass-btn accent-emerald" onclick="switchTab('LibreCAD')"><span>2. LibreCAD (2D DXF)</span><span>→</span></button>
+      <button class="glass-btn accent-emerald" onclick="switchTab('CADCraft')"><span>2. CADCraft (2D DXF)</span><span>→</span></button>
       <button class="glass-btn accent-teal" onclick="switchTab('OrcaSlicer')"><span>3. OrcaSlicer (Slicer)</span><span>→</span></button>
     </div>
 
@@ -218,7 +218,7 @@
       </div>
       <div style="display:flex; flex-wrap:wrap; gap:5px;">
         <span id="bSC" class="badge"><span class="dot" style="background:#fbbf24;"></span>SolidCraft</span>
-        <span id="bLC" class="badge"><span class="dot" style="background:#fbbf24;"></span>LibreCAD</span>
+        <span id="bLC" class="badge"><span class="dot" style="background:#fbbf24;"></span>CADCraft</span>
         <span id="bOR" class="badge"><span class="dot" style="background:#fbbf24;"></span>OrcaSlicer</span>
       </div>
       <div style="display:flex; gap:6px; margin-top:2px;">
@@ -234,7 +234,7 @@
   };
   let currentTab = 'SolidCraft';
 
-  const getActiveView = () => currentTab === 'LibreCAD'
+  const getActiveView = () => currentTab === 'CADCraft'
     ? document.getElementById('projViewLC').value
     : document.getElementById('projViewSC').value;
 
@@ -267,7 +267,7 @@
 
     const meta = {
       'SolidCraft': { label: 'SolidCraft · 3D CAD', color: '#38bdf8', sec: 'secSC' },
-      'LibreCAD':   { label: 'LibreCAD · 2D DXF', color: '#34d399', sec: 'secLC' },
+      'CADCraft':   { label: 'CADCraft · 2D DXF', color: '#34d399', sec: 'secLC' },
       'OrcaSlicer': { label: 'OrcaSlicer · Slicer', color: '#2dd4bf', sec: 'secOR' },
       'Bridge & Converters': { label: 'Bridge & Converters', color: '#818cf8', sec: 'secBR' }
     }[currentTab] || { label: currentTab, color: '#38bdf8', sec: 'secSC' };
@@ -292,7 +292,7 @@
             document.getElementById(id).innerHTML = `<span class="dot" style="background:${ok ? '#34d399' : '#fbbf24'};"></span>${name}`;
           };
           upd('bSC', 'SolidCraft', !!d.engines.SolidCraft);
-          upd('bLC', 'LibreCAD', !!d.engines.LibreCAD);
+          upd('bLC', 'CADCraft', !!d.engines.CADCraft);
           upd('bOR', 'OrcaSlicer', !!d.engines.OrcaSlicer);
           if (d.scRenderer) document.getElementById('scRenderer').value = d.scRenderer;
         } else if (d.type === 'modelSummary') {

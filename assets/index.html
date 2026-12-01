@@ -38,7 +38,7 @@
       </div>
       <nav class="flex items-center bg-black/30 p-0.5 rounded-xl border border-white/10">
         <button id="tSC" class="tab-btn tab-on">1. SolidCraft (3D)</button>
-        <button id="tLC" class="tab-btn tab-off">2. LibreCAD (2D DXF)</button>
+        <button id="tLC" class="tab-btn tab-off">2. CADCraft (2D DXF)</button>
         <button id="tOR" class="tab-btn tab-off">3. OrcaSlicer</button>
       </nav>
     </div>
@@ -57,7 +57,7 @@
   <div class="mx-2.5 mt-1.5 px-3.5 py-1.5 rounded-xl bg-white/[0.04] border border-white/10 flex items-center justify-between text-[11px] shrink-0">
     <div class="flex items-center gap-4">
       <span id="stSC" class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-amber-400"></span><b>SolidCraft:</b> Checking...</span>
-      <span id="stLC" class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-amber-400"></span><b>LibreCAD:</b> Checking...</span>
+      <span id="stLC" class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-amber-400"></span><b>CADCraft:</b> Checking...</span>
       <span id="stOR" class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-amber-400"></span><b>OrcaSlicer:</b> Checking...</span>
     </div>
     <button id="btnWsFolder" class="text-sky-400 hover:text-sky-300 mono cursor-pointer">Open Shared Workspace Folder ↗</button>
@@ -71,7 +71,7 @@
       <!-- IMAGE TRACER OVERLAY (Shown when tracing PNG/JPG) -->
       <div id="imgOverlay" class="hidden absolute inset-0 bg-[#0b101b]/95 backdrop-blur-xl p-4 flex flex-col gap-3 z-20">
         <div class="flex justify-between items-center border-b border-white/15 pb-2">
-          <span class="font-bold text-amber-300 text-sm">Image → LibreCAD (.DXF) &amp; 1:1 .SVG Vectorizer</span>
+          <span class="font-bold text-amber-300 text-sm">Image → CADCraft (.DXF) &amp; 1:1 .SVG Vectorizer</span>
           <button id="imgClose" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-white text-xs cursor-pointer">✕ Back to 3D</button>
         </div>
         <div class="flex-1 bg-black/40 border border-white/15 rounded-xl flex items-center justify-center p-2 min-h-0">
@@ -83,7 +83,7 @@
           <div><label class="text-slate-400 text-[10px]">Target Width (mm)</label><input id="imgW" type="number" value="80" min="5" max="1000" class="w-full bg-black/40 border border-white/20 rounded-lg px-2 py-1 mono text-white" /></div>
           <label class="flex items-center gap-1.5 pb-1.5 cursor-pointer"><input id="imgInv" type="checkbox" class="accent-amber-400" />Invert</label>
           <div class="flex gap-1.5">
-            <button id="btnTrToLC" class="flex-1 py-1.5 rounded-xl bg-emerald-500/35 hover:bg-emerald-500/50 border border-emerald-400/50 text-white font-bold cursor-pointer">→ LibreCAD</button>
+            <button id="btnTrToLC" class="flex-1 py-1.5 rounded-xl bg-emerald-500/35 hover:bg-emerald-500/50 border border-emerald-400/50 text-white font-bold cursor-pointer">→ CADCraft</button>
             <button id="btnTrSvg" class="px-2.5 py-1.5 rounded-xl bg-indigo-500/35 hover:bg-indigo-500/50 border border-indigo-400/50 text-white font-semibold cursor-pointer">.SVG</button>
           </div>
         </div>
@@ -92,7 +92,7 @@
       <div id="emptyHint" class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none text-center px-6 gap-2">
         <div class="glass px-6 py-5 rounded-2xl max-w-md">
           <div class="text-lg font-bold text-slate-100">InfiniCAD — Unified CAD Interface Layer</div>
-          <div class="text-xs text-slate-300 mt-1.5 leading-relaxed">Design in native <b>SolidCraft</b>, draft in native <b>LibreCAD</b>, and slice in native <b>OrcaSlicer</b>. Load any <code>.STEP</code>, <code>.STL</code>, or image here—or directly from the collapsible sidebar on any CAD tab.</div>
+          <div class="text-xs text-slate-300 mt-1.5 leading-relaxed">Design in native <b>SolidCraft</b>, draft in native <b>CADCraft</b>, and slice in native <b>OrcaSlicer</b>. Load any <code>.STEP</code>, <code>.STL</code>, or image here—or directly from the collapsible sidebar on any CAD tab.</div>
         </div>
       </div>
       <div id="toast" class="hidden fixed bottom-5 left-5 glass text-sky-200 text-xs font-semibold px-3.5 py-2 rounded-xl z-50"></div>
@@ -116,15 +116,15 @@
         </div>
         <div class="space-y-1.5 pt-1 border-t border-white/10">
           <div class="text-[10.5px] uppercase tracking-wider text-slate-400 font-semibold">Transfer Active 3D Part</div>
-          <button id="xferToLC" class="w-full py-2 rounded-xl bg-emerald-500/35 hover:bg-emerald-500/50 border border-emerald-400/50 text-white font-bold cursor-pointer">Project 3D → Open in LibreCAD (.DXF)</button>
+          <button id="xferToLC" class="w-full py-2 rounded-xl bg-emerald-500/35 hover:bg-emerald-500/50 border border-emerald-400/50 text-white font-bold cursor-pointer">Project 3D → Open in CADCraft (.DXF)</button>
           <button id="xferToOR" class="w-full py-2 rounded-xl bg-teal-500/35 hover:bg-teal-500/50 border border-teal-400/50 text-white font-bold cursor-pointer">Send 3D → Open in OrcaSlicer (.STL)</button>
         </div>
       </div>
 
       <!-- PANEL 2: LIBRECAD -->
       <div id="pLC" class="hidden space-y-3">
-        <div class="font-bold text-emerald-300 text-sm border-b border-white/15 pb-1.5">2. LibreCAD (2D DXF Drafting)</div>
-        <button id="launchLC" class="w-full py-2 rounded-xl bg-emerald-500/35 hover:bg-emerald-500/50 border border-emerald-400/50 text-white font-bold cursor-pointer">Launch Real LibreCAD ↗</button>
+        <div class="font-bold text-emerald-300 text-sm border-b border-white/15 pb-1.5">2. CADCraft (2D DXF Drafting)</div>
+        <button id="launchLC" class="w-full py-2 rounded-xl bg-emerald-500/35 hover:bg-emerald-500/50 border border-emerald-400/50 text-white font-bold cursor-pointer">Launch Real CADCraft ↗</button>
         <div class="p-2.5 rounded-xl bg-black/30 border border-white/10 space-y-2">
           <div class="font-semibold text-slate-200">3D → 2D Orthographic Projection</div>
           <select id="projView" class="w-full bg-black/40 border border-white/20 rounded-lg px-2 py-1 text-white">
@@ -132,12 +132,12 @@
             <option value="front">Front View (XY Plane)</option>
             <option value="right">Right View (YZ Plane)</option>
           </select>
-          <button id="btnProjLC" class="w-full py-1.5 rounded-xl bg-indigo-500/35 hover:bg-indigo-500/50 border border-indigo-400/50 text-white font-semibold cursor-pointer">Project &amp; Open in LibreCAD</button>
+          <button id="btnProjLC" class="w-full py-1.5 rounded-xl bg-indigo-500/35 hover:bg-indigo-500/50 border border-indigo-400/50 text-white font-semibold cursor-pointer">Project &amp; Open in CADCraft</button>
           <button id="btnProjSvg" class="w-full py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white font-semibold cursor-pointer">Save Projection as 1:1 .SVG</button>
         </div>
         <div class="p-2.5 rounded-xl bg-black/30 border border-white/10 space-y-2">
-          <div class="font-semibold text-amber-300">Image → LibreCAD / SVG</div>
-          <p class="text-[11px] text-slate-400">Trace any PNG/JPG logo or sketch into clean vectors and open straight in LibreCAD or export 1:1 mm SVG.</p>
+          <div class="font-semibold text-amber-300">Image → CADCraft / SVG</div>
+          <p class="text-[11px] text-slate-400">Trace any PNG/JPG logo or sketch into clean vectors and open straight in CADCraft or export 1:1 mm SVG.</p>
           <button id="btnLCImg" class="w-full py-1.5 rounded-xl bg-amber-500/35 hover:bg-amber-500/50 border border-amber-400/50 text-white font-semibold cursor-pointer">Choose Image to Trace</button>
         </div>
       </div>
@@ -365,8 +365,8 @@
     const s = projectModelTo2D(viewOverride || document.getElementById('projView').value);
     if (!s.length) { toast('Load a 3D STEP/STL first'); return; }
     const dxf = segsToDXF(s);
-    if (!postNative({ type: 'launchEngine', engine: 'LibreCAD', filename: `${(model.name || 'part').replace(/\.[^.]+$/, '')}.dxf`, content: dxf })) dl(dxf, 'projection.dxf', 'application/dxf');
-    toast('Projected 3D → Opened in LibreCAD');
+    if (!postNative({ type: 'launchEngine', engine: 'CADCraft', filename: `${(model.name || 'part').replace(/\.[^.]+$/, '')}.dxf`, content: dxf })) dl(dxf, 'projection.dxf', 'application/dxf');
+    toast('Projected 3D → Opened in CADCraft');
   };
   const saveProjSvg = (viewOverride) => {
     const s = projectModelTo2D(viewOverride || document.getElementById('projView').value);
@@ -393,7 +393,7 @@
             document.getElementById(id).innerHTML = `<span class="w-2 h-2 rounded-full ${ok ? 'bg-emerald-400' : 'bg-amber-400'}"></span><b>${name}:</b> ${ok ? 'Ready' : 'Not Installed'}`;
           };
           setBadge('stSC', 'SolidCraft', d.engines.SolidCraft);
-          setBadge('stLC', 'LibreCAD', d.engines.LibreCAD);
+          setBadge('stLC', 'CADCraft', d.engines.CADCraft);
           setBadge('stOR', 'OrcaSlicer', d.engines.OrcaSlicer);
         } else if (d.type === 'loadModelData') {
           if (/\.stl$/i.test(d.filename)) loadSTL(d.content, d.filename); else loadSTEP(d.content, d.filename);
@@ -434,11 +434,11 @@
   };
   ['imgTh', 'imgSm', 'imgW', 'imgInv'].forEach(id => document.getElementById(id).addEventListener('input', traceImg));
   document.getElementById('imgClose').onclick = () => document.getElementById('imgOverlay').classList.add('hidden');
-  document.getElementById('btnTrToLC').onclick = () => { if (!trSegs.length) return; const dxf = segsToDXF(trSegs); if (!postNative({ type: 'launchEngine', engine: 'LibreCAD', filename: 'traced_image.dxf', content: dxf })) dl(dxf, 'traced_image.dxf', 'application/dxf'); toast('Opened traced DXF in LibreCAD'); };
+  document.getElementById('btnTrToLC').onclick = () => { if (!trSegs.length) return; const dxf = segsToDXF(trSegs); if (!postNative({ type: 'launchEngine', engine: 'CADCraft', filename: 'traced_image.dxf', content: dxf })) dl(dxf, 'traced_image.dxf', 'application/dxf'); toast('Opened traced DXF in CADCraft'); };
   document.getElementById('btnTrSvg').onclick = () => { if (!trSegs.length) return; dl(segsToSVG(trSegs), 'traced_image.svg', 'image/svg+xml'); toast('Saved 1:1 .SVG'); };
 
   document.getElementById('launchSC').onclick = () => postNative({ type: 'launchEngine', engine: 'SolidCraft', filename: model?.rawStep ? model.name : '', content: model?.rawStep || '' });
-  document.getElementById('launchLC').onclick = () => postNative({ type: 'launchEngine', engine: 'LibreCAD' });
+  document.getElementById('launchLC').onclick = () => postNative({ type: 'launchEngine', engine: 'CADCraft' });
   document.getElementById('launchOR').onclick = () => postNative({ type: 'launchEngine', engine: 'OrcaSlicer' });
   document.getElementById('xferToLC').onclick = () => sendProjLC();
   document.getElementById('btnProjLC').onclick = () => sendProjLC();
